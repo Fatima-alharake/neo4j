@@ -1,9 +1,8 @@
-"""Hardware_Checker Streamlit UI: Multi-Format Ingestion, Live Red-Highlighted Graph, and Chatbot."""
+"""Hardware_Checker Streamlit UI: Spacious Tabbed Workbench for Graph, Chat, and Documents."""
 
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -19,6 +18,26 @@ st.set_page_config(
     page_title="Hardware_Checker | Conflict Knowledge Graph",
     page_icon="🔴",
     layout="wide",
+)
+
+# Subtle layout polish so the workspace uses full screen height & width cleanly
+st.markdown(
+    """
+    <style>
+      .block-container {
+        padding-top: 1.5rem;
+        padding-bottom: 1.5rem;
+        max-width: 100%;
+      }
+      div[data-testid="stMetric"] {
+        background: rgba(30, 41, 59, 0.45);
+        border: 1px solid rgba(71, 85, 105, 0.45);
+        border-radius: 10px;
+        padding: 10px 14px;
+      }
+    </style>
+    """,
+    unsafe_allow_html=True,
 )
 
 # ------------------------------------------------------------------
@@ -149,25 +168,47 @@ with st.sidebar:
         st.rerun()
 
 # ------------------------------------------------------------------
-# Main 2-Column Layout: Chat (Left) + Visual Conflict Graph (Right)
+# Top Metrics Bar
 # ------------------------------------------------------------------
-st.title("Hardware_Checker — Requirements Conflict Knowledge Graph")
+snapshot = store.get_snapshot()
+reqs = [n for n in snapshot.nodes if n.get("label") == "Requirement"]
+conflicts = store.get_conflicts()
+subsystems = [n for n in snapshot.nodes if n.get("label") == "Subsystem"]
+sources = [n for n in snapshot.nodes if n.get("label") == "Source"]
 
-col_chat, col_graph = st.columns([1.05, 1.35], gap="large")
+st.markdown("## Hardware_Checker — Requirements Conflict Knowledge Graph")
 
-with col_chat:
-    st.subheader("💬 Interactive Chatbot (Query + Update)")
+m1, m2, m3, m4 = st.columns(4)
+m1.metric("Requirements", len(reqs))
+m2.metric("🔴 Active Conflicts", len(conflicts))
+m3.metric("Subsystems", len(subsystems))
+m4.metric("Ingested Sources", len(sources))
 
-    q_col1, q_col2 = st.columns(2)
+# ------------------------------------------------------------------
+# Spacious Full-Width Tabs
+# ------------------------------------------------------------------
+tab_graph, tab_chat, tab_docs = st.tabs(
+    ["🕸️ Visual Conflict Graph & Inspector", "💬 AI Conflict Chatbot", "📄 Documents & Conflicts Table"]
+)
+
+with tab_graph:
+    if snapshot.nodes:
+        html = build_graph_html(snapshot, height="640px")
+        components.html(html, height=650, scrolling=False)
+    else:
+        st.info("Graph is empty. Click **Load Spec_v1 + 6 Change Requests** in the sidebar to begin.")
+
+with tab_chat:
+    q_col1, q_col2, _ = st.columns([1.2, 1.2, 2.0])
     sample_query = None
     with q_col1:
-        if st.button("Query: Ship 5G < EUR 180?", use_container_width=True):
+        if st.button("Query: Can we ship 5G < EUR 180?", use_container_width=True):
             sample_query = "What is the current state and can we ship 5G streaming under EUR 180?"
     with q_col2:
-        if st.button("Add: IP69K washdown", use_container_width=True):
+        if st.button("Add: IP69K washdown requirement", use_container_width=True):
             sample_query = "Add requirement: Device must operate in IP69K washdown environments."
 
-    chat_container = st.container(height=480)
+    chat_container = st.container(height=470)
     with chat_container:
         for msg in st.session_state.messages:
             with st.chat_message(msg["role"]):
@@ -181,43 +222,42 @@ with col_chat:
         st.session_state.messages.append({"role": "assistant", "content": reply})
         st.rerun()
 
-with col_graph:
-    st.subheader("🕸️ Visual Conflict Graph (RED = Conflict)")
-    snapshot = store.get_snapshot()
-    reqs = [n for n in snapshot.nodes if n.get("label") == "Requirement"]
-    conflicts = store.get_conflicts()
-    subsystems = [n for n in snapshot.nodes if n.get("label") == "Subsystem"]
-    sources = [n for n in snapshot.nodes if n.get("label") == "Source"]
-
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Requirements", len(reqs))
-    m2.metric("🔴 Conflicts", len(conflicts))
-    m3.metric("Subsystems", len(subsystems))
-    m4.metric("Sources", len(sources))
-
-    if snapshot.nodes:
-        html = build_graph_html(snapshot, height="500px")
-        components.html(html, height=760, scrolling=False)
-    else:
-        st.info("Graph is empty. Load the sample dataset or upload specification files in the sidebar.")
-
-    if conflicts:
-        with st.expander(f"🔴 Active Conflicts ({len(conflicts)})", expanded=True):
+with tab_docs:
+    col_c, col_s = st.columns([1, 1], gap="large")
+    with col_c:
+        st.subheader(f"🔴 Conflict Matrix ({len(conflicts)})")
+        if conflicts:
             for c in conflicts:
-                st.error(f"**{c['from_id']}** `-[:CONFLICTS_WITH]->` **{c['to_id']}** — {c['reason']}")
+                st.error(f"**{c['from_id']}** `-[:CONFLICTS_WITH]->` **{c['to_id']}**\n\n{c['reason']}")
+        else:
+            st.success("No conflicts detected.")
+
+    with col_s:
+        st.subheader(f"📄 Ingested Emails, Specs & Reports ({len(sources)})")
+        if sources:
+            selected_title = st.selectbox(
+                "Select a source document to read",
+                [s.get("title", "") for s in sources],
+            )
+            chosen = next((s for s in sources if s.get("title") == selected_title), None)
+            if chosen:
+                st.caption(f"Type: {chosen.get('type')} · Date: {chosen.get('date')}")
+                st.code(chosen.get("content") or "(No text stored)", language="text")
+        else:
+            st.info("No documents ingested yet.")
 
     if reqs:
-        with st.expander(f"📋 All Requirements ({len(reqs)})", expanded=False):
-            st.dataframe(
-                [
-                    {
-                        "ID": r.get("id"),
-                        "Status": r.get("status"),
-                        "Metric": r.get("metric"),
-                        "Statement": r.get("statement"),
-                    }
-                    for r in reqs
-                ],
-                use_container_width=True,
-                hide_index=True,
-            )
+        st.subheader(f"📋 All Requirements ({len(reqs)})")
+        st.dataframe(
+            [
+                {
+                    "ID": r.get("id"),
+                    "Status": r.get("status"),
+                    "Metric": r.get("metric"),
+                    "Statement": r.get("statement"),
+                }
+                for r in reqs
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
