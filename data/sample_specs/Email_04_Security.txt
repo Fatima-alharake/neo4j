@@ -1,0 +1,7 @@
+From: Cybersecurity Lead (David Chen)
+Role: Safety Lead
+Subsystem: Security
+Date: 2026-10-16
+Subject: Re: RSA-4096 Latency Impact
+
+Compliance won't let us drop below RSA-4096 unless we add a dedicated hardware HSM chip.

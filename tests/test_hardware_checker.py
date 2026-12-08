@@ -1,0 +1,69 @@
+"""End-to-end tests for Hardware_Checker parsers, graph store, conflict engine, and agent."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from scripts.generate_samples import generate_all
+from src.agent import HardwareCheckerAgent
+from src.extractor import ingest_document
+from src.graph_store import GraphStore
+from src.parsers import parse_bytes, parse_file
+from src.visualizer import build_graph_html
+
+
+def test_generate_and_ingest_samples(tmp_path: Path) -> None:
+    files = generate_all(tmp_path)
+    assert len(files) == 7
+
+    store = GraphStore(force_memory=True)
+    ordered = [
+        "Spec_v1.docx",
+        "Email_01_Client_PM.txt",
+        "Email_02_Thermal_Eng.docx",
+        "Slack_03_Firmware.txt",
+        "Email_04_Security.txt",
+        "Email_05_Client_PM.pdf",
+        "Test_Report_06_Lab.pdf",
+    ]
+    for name in ordered:
+        doc = parse_file(tmp_path / name)
+        assert doc.content, f"Empty content for {name}"
+        ingest_document(store, doc)
+
+    reqs = store.get_requirements()
+    assert len(reqs) >= 10  # 4 baseline + 6 change requests
+    conflicts = store.get_conflicts()
+    assert len(conflicts) >= 5, f"Expected >=5 conflicts, got {conflicts}"
+
+    # Verify visualizer renders RED conflict edges
+    html = build_graph_html(store.get_snapshot())
+    assert "CONFLICTS_WITH" in html
+    assert "#EF4444" in html
+
+
+def test_xml_parser() -> None:
+    xml_data = b"<spec><req id='R1'>Power draw &lt;= 10W</req></spec>"
+    doc = parse_bytes(xml_data, "sample_pure.xml")
+    assert "Power draw <= 10W" in doc.content
+
+
+def test_agent_query_and_add_modes(tmp_path: Path) -> None:
+    generate_all(tmp_path)
+    store = GraphStore(force_memory=True)
+    for f in sorted(tmp_path.iterdir()):
+        ingest_document(store, parse_file(f))
+
+    agent = HardwareCheckerAgent(store)
+
+    # Query mode
+    q_reply = agent.chat("What is the current state and can we ship 5G streaming under EUR 180?")
+    assert "NO" in q_reply
+    assert "CONFLICTS_WITH" in q_reply
+
+    # Add mode
+    before_count = len(store.get_requirements())
+    add_reply = agent.chat("Add requirement: Device must operate in IP69K washdown environments.")
+    after_count = len(store.get_requirements())
+    assert after_count == before_count + 1
+    assert "Added" in add_reply

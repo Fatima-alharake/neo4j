@@ -1,0 +1,7 @@
+From: Firmware Lead (Elena Rostova)
+Role: Firmware Lead
+Subsystem: Comms/Firmware
+Date: 2026-10-15
+Channel: #v2i-firmware
+
+Software RSA-4096 on current MCU adds 85ms per packet, breaking our 50ms V2I alert budget.

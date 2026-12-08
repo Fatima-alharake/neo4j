@@ -1,0 +1,7 @@
+From: Client PM (Sarah Jenkins)
+Role: Client PM
+Subsystem: Comms/Firmware
+Date: 2026-10-12
+Subject: Change Request CR-01 - Live 4K Dashcam Streaming
+
+Client wants live 4K dashcam streaming over 5G added to the unit, not just telemetry.

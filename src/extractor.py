@@ -1,0 +1,326 @@
+"""Extraction of Stakeholders, Subsystems, Requirements, and Conflict Detection.
+
+Supports both LLM-structured extraction (via LangChain) and a deterministic
+rule-based hardware constraint engine so the system works offline or with any LLM.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from src.graph_store import GraphStore
+from src.parsers import ParsedDocument
+
+# Canonical subsystems from the Hardware_Checker schema
+CANONICAL_SUBSYSTEMS: dict[str, str] = {
+    "Power": "Electrical & Power Distribution",
+    "Mechanical/Chassis": "Thermal, Enclosure & Mechanical",
+    "Comms/Firmware": "V2I Comms, MCU & Firmware",
+    "Security": "Cybersecurity & Compliance",
+}
+
+SUBSYSTEM_CONSTRAINTS: list[tuple[str, str, str]] = [
+    ("Power", "Comms/Firmware", "12V bus power & voltage stability constrains modem/MCU"),
+    ("Power", "Mechanical/Chassis", "Power dissipation drives thermal/enclosure design"),
+    ("Mechanical/Chassis", "Power", "Sealed fanless enclosure limits passive thermal dissipation"),
+    ("Security", "Comms/Firmware", "Encryption algorithm constrains packet latency budget"),
+]
+
+
+class ExtractedRequirementItem(BaseModel):
+    id: str = Field(description="Short requirement ID like REQ-01 or CR-01")
+    statement: str = Field(description="Clear requirement or constraint statement")
+    metric: str = Field(default="", description="Quantified metric if present, e.g. '<= 12W', '< 450g'")
+    stakeholder_name: str = Field(default="Systems Engineering")
+    stakeholder_role: str = Field(default="Systems Lead")
+    subsystem: str = Field(default="Power")
+
+
+class ExtractionResult(BaseModel):
+    requirements: list[ExtractedRequirementItem] = Field(default_factory=list)
+
+
+@dataclass
+class IngestionSummary:
+    source_title: str
+    requirements_added: list[str] = field(default_factory=list)
+    conflicts_detected: list[tuple[str, str, str]] = field(default_factory=list)
+
+
+def _normalize_subsystem(raw: str) -> str:
+    low = raw.lower()
+    if any(k in low for k in ("power", "12v", "watt", "24w", "12w", "7.5v", "cold-crank", "bom", "eur")):
+        return "Power"
+    if any(k in low for k in ("mech", "enclosure", "chassis", "thermal", "fan", "heatsink", "ip67", "ip69", "450g", "300g", "weight")):
+        return "Mechanical/Chassis"
+    if any(k in low for k in ("sec", "cyber", "rsa", "encrypt", "hsm", "compliance")):
+        return "Security"
+    if any(k in low for k in ("comm", "firmware", "v2i", "5g", "dashcam", "latency", "50ms", "85ms", "mcu", "telemetry")):
+        return "Comms/Firmware"
+    return "Comms/Firmware"
+
+
+def _extract_metric(text: str) -> str:
+    patterns = [
+        r"(<=|>=|<|>)\s*\d+(?:\.\d+)?\s*(?:W|g|ms|V|EUR|deg C|°C)",
+        r"\bEUR\s*\d+\b",
+        r"\b\d+(?:\.\d+)?\s*(?:W|g|ms|V)\b",
+        r"\bIP\d{2}K?\b",
+        r"\bRSA-\d+\b",
+        r"\b-\d+\s*deg\s*C\b",
+    ]
+    found: list[str] = []
+    for pat in patterns:
+        for m in re.finditer(pat, text, flags=re.IGNORECASE):
+            val = m.group(0).strip()
+            if val not in found:
+                found.append(val)
+    return ", ".join(found[:3])
+
+
+def _infer_stakeholder(text: str, filename: str) -> tuple[str, str]:
+    low = (text + " " + filename).lower()
+    if "client pm" in low or "client_pm" in low:
+        return "Client PM", "Client PM"
+    if "thermal" in low:
+        return "Thermal Lead", "Thermal Lead"
+    if "firmware" in low:
+        return "Firmware Lead", "Firmware Lead"
+    if "security" in low or "cybersecurity" in low:
+        return "Safety Lead", "Cybersecurity / Safety Lead"
+    if "qa" in low or "lab" in low or "test_report" in low:
+        return "QA / Lab Team", "Safety & QA Lead"
+
+    owner_m = re.search(r"\[Owner:\s*([^\]]+)\]", text, flags=re.IGNORECASE)
+    if owner_m:
+        owner = owner_m.group(1).strip()
+        return f"{owner} Lead", f"{owner} Lead"
+    return "Systems Lead", "Systems Engineering"
+
+
+def extract_deterministic(doc: ParsedDocument, existing_reqs: list[dict[str, Any]]) -> ExtractionResult:
+    """Deterministic parser for Baseline Specs, Change Requests, and general requirements."""
+    lines = [ln.strip() for ln in doc.content.splitlines() if ln.strip()]
+    items: list[ExtractedRequirementItem] = []
+
+    # 1) Check for explicit REQ-XX lines (e.g. Spec_v1.docx)
+    req_pattern = re.compile(r"^(REQ-\d+)\s*(?:\(([^)]+)\))?\s*:\s*(.+)$", re.IGNORECASE)
+    for line in lines:
+        m = req_pattern.match(line)
+        if m:
+            req_id = m.group(1).upper()
+            domain_hint = m.group(2) or ""
+            stmt = re.sub(r"\[Owner:\s*[^\]]+\]", "", m.group(3)).strip()
+            owner_m = re.search(r"\[Owner:\s*([^\]]+)\]", m.group(3), flags=re.IGNORECASE)
+            owner = owner_m.group(1).strip() if owner_m else domain_hint
+            sub = _normalize_subsystem(owner or stmt)
+            st_name, st_role = _infer_stakeholder(line, doc.title)
+            items.append(
+                ExtractedRequirementItem(
+                    id=req_id,
+                    statement=stmt,
+                    metric=_extract_metric(stmt),
+                    stakeholder_name=st_name,
+                    stakeholder_role=st_role,
+                    subsystem=sub,
+                )
+            )
+
+    if items:
+        return ExtractionResult(requirements=items)
+
+    # 2) Single change-request / email / lab-report document
+    body_lines = [
+        ln
+        for ln in lines
+        if not re.match(r"^(From|Role|Subsystem|Date|Subject|Channel)\s*:", ln, flags=re.IGNORECASE)
+    ]
+    # Skip title header line if multiple body lines exist and first looks like a title
+    if len(body_lines) > 1 and (
+        body_lines[0].startswith("Thermal Engineering")
+        or body_lines[0].startswith("Email 05")
+        or body_lines[0].startswith("Lab Test Report")
+    ):
+        statement = " ".join(body_lines[1:]).strip()
+    else:
+        statement = " ".join(body_lines).strip()
+
+    if not statement:
+        statement = doc.content[:300].strip()
+
+    # Generate clean ID from filename or sequence
+    stem = re.sub(r"[^A-Za-z0-9]+", "_", doc.title.rsplit(".", 1)[0]).strip("_")
+    req_id = stem[:24] if stem else f"REQ-{len(existing_reqs) + 1:02d}"
+
+    st_name, st_role = _infer_stakeholder(doc.content, doc.title)
+    sub_match = re.search(r"Subsystem\s*:\s*(.+)", doc.content, flags=re.IGNORECASE)
+    sub = _normalize_subsystem(sub_match.group(1) if sub_match else statement)
+
+    items.append(
+        ExtractedRequirementItem(
+            id=req_id,
+            statement=statement,
+            metric=_extract_metric(statement),
+            stakeholder_name=st_name,
+            stakeholder_role=st_role,
+            subsystem=sub,
+        )
+    )
+    return ExtractionResult(requirements=items)
+
+
+def detect_conflicts_deterministic(
+    new_req: dict[str, Any],
+    existing_reqs: list[dict[str, Any]],
+) -> list[tuple[str, str, str]]:
+    """Detect physical, electrical, thermal, latency, and cost conflicts between requirements.
+
+    Returns list of (req_id_a, req_id_b, reason).
+    """
+    conflicts: list[tuple[str, str, str]] = []
+    new_id = str(new_req.get("id", ""))
+    new_stmt = str(new_req.get("statement", "")).lower()
+
+    for ex in existing_reqs:
+        ex_id = str(ex.get("id", ""))
+        if not ex_id or ex_id == new_id:
+            continue
+        ex_stmt = str(ex.get("statement", "")).lower()
+        pair_reasons: list[str] = []
+
+        # Rule 1: 5G / 4K streaming vs 12W power budget & Fanless <450g enclosure
+        if ("5g" in new_stmt and "dashcam" in new_stmt) or ("4k" in new_stmt and "5g" in new_stmt):
+            if "12w" in ex_stmt:
+                pair_reasons.append("5G + 4K streaming exceeds 12W power budget")
+            if "fanless" in ex_stmt or "450g" in ex_stmt:
+                pair_reasons.append("5G + 4K thermal load violates fanless <450g enclosure")
+
+        # Reverse direction
+        if ("5g" in ex_stmt and "dashcam" in ex_stmt) or ("4k" in ex_stmt and "5g" in ex_stmt):
+            if "12w" in new_stmt:
+                pair_reasons.append("12W power budget conflicts with 5G + 4K streaming")
+            if "7.5v" in new_stmt or "cold-crank" in new_stmt:
+                pair_reasons.append("Cold-crank 7.5V drop reboots 5G modem")
+
+        # Rule 2: 24W / active fan / +300g heatsink vs Fanless <450g & 12W & No PCB redesign
+        if "24w" in new_stmt or "active cooling fan" in new_stmt or "+300g" in new_stmt:
+            if "fanless" in ex_stmt or "450g" in ex_stmt:
+                pair_reasons.append("Active fan / +300g heatsink breaks fanless IP67 <450g constraint")
+            if "12w" in ex_stmt:
+                pair_reasons.append("24W peak power exceeds 12W auxiliary bus limit")
+            if "5g" in ex_stmt and "dashcam" in ex_stmt:
+                pair_reasons.append("24W thermal load caused by 5G + video encoder")
+
+        # Rule 3: Software RSA-4096 adds 85ms vs 50ms V2I alert budget & RSA-4096 requirement
+        if "85ms" in new_stmt and "rsa-4096" in new_stmt:
+            if "50ms" in ex_stmt:
+                pair_reasons.append("85ms software RSA-4096 breaks 50ms V2I latency budget")
+            if "rsa-4096" in ex_stmt and "telemetry" in ex_stmt:
+                pair_reasons.append("RSA-4096 CPU overhead causes latency violation")
+        if "50ms" in new_stmt and "85ms" in ex_stmt:
+            pair_reasons.append("50ms V2I latency budget broken by 85ms RSA-4096")
+
+        # Rule 4: Hardware HSM chip vs BOM <= EUR 180 / No PCB redesigns
+        if "hsm" in new_stmt and ("eur 180" in ex_stmt or "no pcb redesign" in ex_stmt):
+            pair_reasons.append("Dedicated hardware HSM chip violates EUR 180 BOM & no-PCB-redesign lock")
+        if ("eur 180" in new_stmt or "no pcb redesign" in new_stmt):
+            if "hsm" in ex_stmt:
+                pair_reasons.append("No-PCB-redesign & EUR 180 BOM blocks dedicated hardware HSM chip")
+            if "+300g" in ex_stmt or "active cooling fan" in ex_stmt or "24w" in ex_stmt:
+                pair_reasons.append("EUR 180 BOM & Q3 lock conflicts with heatsink/fan redesign")
+            if "5g" in ex_stmt and "dashcam" in ex_stmt:
+                pair_reasons.append("5G + 4K streaming cannot ship under EUR 180 BOM without redesign")
+
+        # Rule 5: Cold-crank -20 deg C 12V bus drops to 7.5V vs REQ-01 (12V) & 5G modem
+        if ("7.5v" in new_stmt or "cold-crank" in new_stmt) and ("12v" in ex_stmt and "12w" in ex_stmt):
+            pair_reasons.append("Cold-crank 7.5V drop violates 12V auxiliary bus stability")
+        if ("7.5v" in new_stmt or "cold-crank" in new_stmt) and "5g" in ex_stmt:
+            pair_reasons.append("7.5V bus drop reboots 5G modem during cold-crank")
+
+        # Rule 6: IP69K washdown vs fanless/active cooling fan/IP67 enclosure
+        if "ip69k" in new_stmt:
+            if "active cooling fan" in ex_stmt or "+300g" in ex_stmt:
+                pair_reasons.append("IP69K high-pressure washdown seals conflict with active cooling fan")
+            if "ip67" in ex_stmt or "450g" in ex_stmt:
+                pair_reasons.append("IP69K washdown enclosure upgrades/impacts IP67 <450g mechanical spec")
+
+        # Rule 7: Generic numeric power/weight/latency check for user-added requirements
+        if not pair_reasons:
+            new_w = re.search(r"(\d+(?:\.\d+)?)\s*w\b", new_stmt)
+            ex_w = re.search(r"<=\s*(\d+(?:\.\d+)?)\s*w\b", ex_stmt)
+            if new_w and ex_w and float(new_w.group(1)) > float(ex_w.group(1)):
+                pair_reasons.append(f"Power {new_w.group(1)}W exceeds {ex_w.group(1)}W limit")
+
+        if pair_reasons:
+            conflicts.append((new_id, ex_id, "; ".join(pair_reasons)))
+
+    return conflicts
+
+
+def ingest_document(
+    store: GraphStore,
+    doc: ParsedDocument,
+    llm: Any | None = None,
+) -> IngestionSummary:
+    """Parse, extract entities, populate Neo4j/GraphStore, and link conflicts."""
+    # Ensure canonical subsystems & constraints exist
+    for sub_name, domain in CANONICAL_SUBSYSTEMS.items():
+        store.merge_subsystem(sub_name, domain)
+    for src_sub, dst_sub, reason in SUBSYSTEM_CONSTRAINTS:
+        store.link_constrains(src_sub, dst_sub, reason)
+
+    store.merge_source(doc.title, doc.doc_type, doc.date)
+
+    existing_reqs = store.get_requirements()
+
+    extracted: ExtractionResult | None = None
+    if llm is not None:
+        try:
+            structured_llm = llm.with_structured_output(ExtractionResult)
+            prompt = (
+                "Extract all hardware requirements, change requests, or test findings from this document. "
+                "Use canonical subsystems from: Power, Mechanical/Chassis, Comms/Firmware, Security.\n\n"
+                f"Document Title: {doc.title}\nContent:\n{doc.content}"
+            )
+            extracted = structured_llm.invoke(prompt)
+        except Exception:
+            extracted = None
+
+    if extracted is None or not extracted.requirements:
+        extracted = extract_deterministic(doc, existing_reqs)
+
+    summary = IngestionSummary(source_title=doc.title)
+
+    for item in extracted.requirements:
+        sub = _normalize_subsystem(item.subsystem)
+        store.merge_subsystem(sub, CANONICAL_SUBSYSTEMS.get(sub, sub))
+        store.merge_stakeholder(item.stakeholder_name, item.stakeholder_role)
+        store.link_belongs_to(item.stakeholder_name, sub)
+
+        store.merge_requirement(
+            req_id=item.id,
+            statement=item.statement,
+            metric=item.metric,
+            status="Active",
+        )
+        store.link_requested(item.stakeholder_name, item.id)
+        store.link_extracted_from(item.id, doc.title)
+        summary.requirements_added.append(item.id)
+
+        # Check conflicts against all existing requirements in graph
+        current_reqs = store.get_requirements()
+        new_req_dict = {
+            "id": item.id,
+            "statement": item.statement,
+            "metric": item.metric,
+        }
+        detected = detect_conflicts_deterministic(new_req_dict, current_reqs)
+        for a, b, reason in detected:
+            store.link_conflicts_with(a, b, reason)
+            summary.conflicts_detected.append((a, b, reason))
+
+    return summary
