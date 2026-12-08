@@ -174,22 +174,26 @@ class GraphStore:
             "status": status,
         }
 
-    def merge_source(self, title: str, source_type: str, date: str) -> None:
+    def merge_source(self, title: str, source_type: str, date: str, content: str = "") -> None:
         if self._driver is not None:
             with self._driver.session() as session:
                 session.run(
                     "MERGE (src:Source {title: $title}) "
-                    "SET src.type = $type, src.date = $date",
+                    "SET src.type = $type, src.date = $date, "
+                    "src.content = CASE WHEN $content <> '' THEN $content ELSE coalesce(src.content, '') END",
                     title=title,
                     type=source_type,
                     date=date,
+                    content=content,
                 )
+        existing_content = self._nodes.get(("Source", title), {}).get("content", "")
         self._nodes[("Source", title)] = {
             "key": f"Source:{title}",
             "label": "Source",
             "title": title,
             "type": source_type,
             "date": date,
+            "content": content or existing_content,
         }
 
     # ------------------------------------------------------------------

@@ -196,8 +196,8 @@ with col_graph:
     m4.metric("Sources", len(sources))
 
     if snapshot.nodes:
-        html = build_graph_html(snapshot, height="520px")
-        components.html(html, height=540, scrolling=False)
+        html = build_graph_html(snapshot, height="500px")
+        components.html(html, height=760, scrolling=False)
     else:
         st.info("Graph is empty. Load the sample dataset or upload specification files in the sidebar.")
 

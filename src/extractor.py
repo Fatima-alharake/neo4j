@@ -273,7 +273,7 @@ def ingest_document(
     for src_sub, dst_sub, reason in SUBSYSTEM_CONSTRAINTS:
         store.link_constrains(src_sub, dst_sub, reason)
 
-    store.merge_source(doc.title, doc.doc_type, doc.date)
+    store.merge_source(doc.title, doc.doc_type, doc.date, content=doc.content)
 
     existing_reqs = store.get_requirements()
 
