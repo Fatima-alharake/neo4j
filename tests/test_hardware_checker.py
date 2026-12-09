@@ -40,7 +40,7 @@ def test_generate_and_ingest_samples(tmp_path: Path) -> None:
     # Verify visualizer renders RED conflict edges
     html = build_graph_html(store.get_snapshot())
     assert "CONFLICTS_WITH" in html
-    assert "#EF4444" in html
+    assert "#DC2626" in html
 
 
 def test_xml_parser() -> None:

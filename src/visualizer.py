@@ -1,4 +1,4 @@
-"""Interactive vis-network graph visualizer with smooth pan/zoom and side-panel inspector."""
+"""Interactive light-mode vis-network graph visualizer with pan/zoom and node inspector."""
 
 from __future__ import annotations
 
@@ -10,30 +10,34 @@ from pyvis.network import Network
 from src.graph_store import GraphSnapshot
 
 NODE_COLORS = {
-    "Stakeholder": {"background": "#2563EB", "border": "#60A5FA"},
-    "Subsystem": {"background": "#7C3AED", "border": "#A78BFA"},
-    "Source": {"background": "#D97706", "border": "#FBBF24"},
-    "Requirement_OK": {"background": "#059669", "border": "#34D399"},
-    "Requirement_CONFLICT": {"background": "#DC2626", "border": "#FCA5A5"},
+    "Stakeholder": {"background": "#A7F3D0", "border": "#059669"},
+    "Subsystem": {"background": "#111827", "border": "#111827"},
+    "Source": {"background": "#FDE68A", "border": "#D97706"},
+    "Requirement_OK": {"background": "#BAE6FD", "border": "#0284C7"},
+    "Requirement_CONFLICT": {"background": "#FECACA", "border": "#DC2626"},
 }
 
 EDGE_COLORS = {
-    "CONFLICTS_WITH": "#EF4444",
-    "CONSTRAINS": "#A78BFA",
-    "REQUESTED": "#60A5FA",
-    "BELONGS_TO": "#94A3B8",
-    "EXTRACTED_FROM": "#FBBF24",
+    "CONFLICTS_WITH": "#DC2626",
+    "CONSTRAINS": "#6366F1",
+    "REQUESTED": "#94A3B8",
+    "BELONGS_TO": "#CBD5E1",
+    "EXTRACTED_FROM": "#D97706",
 }
 
 
-def build_graph_html(snapshot: GraphSnapshot, height: str = "640px") -> str:
-    """Render GraphSnapshot into a spacious split-view HTML (graph + side inspector)."""
+def build_graph_html(
+    snapshot: GraphSnapshot,
+    height: str = "600px",
+    focus_subsystem: str | None = None,
+) -> str:
+    """Render GraphSnapshot into a clean light-mode interactive graph with click-to-inspect."""
     net = Network(
         height=height,
         width="100%",
         directed=True,
-        bgcolor="#0B1120",
-        font_color="#F8FAFC",
+        bgcolor="#FFFFFF",
+        font_color="#111827",
         cdn_resources="in_line",
     )
 
@@ -44,9 +48,9 @@ def build_graph_html(snapshot: GraphSnapshot, height: str = "640px") -> str:
                     "enabled": True,
                     "stabilization": {"enabled": True, "iterations": 150},
                     "barnesHut": {
-                        "gravitationalConstant": -5500,
-                        "centralGravity": 0.25,
-                        "springLength": 180,
+                        "gravitationalConstant": -5000,
+                        "centralGravity": 0.28,
+                        "springLength": 165,
                         "springConstant": 0.04,
                         "damping": 0.12,
                     },
@@ -74,6 +78,7 @@ def build_graph_html(snapshot: GraphSnapshot, height: str = "640px") -> str:
     for node in snapshot.nodes:
         key = node["key"]
         label_type = node.get("label", "Node")
+        font_color = "#111827"
 
         if label_type == "Requirement":
             is_conflict = key in conflicting_keys or node.get("status") == "Conflict"
@@ -81,37 +86,38 @@ def build_graph_html(snapshot: GraphSnapshot, height: str = "640px") -> str:
             short_id = node.get("id", key)
             stmt = node.get("statement", "")
             metric = node.get("metric", "")
-            display_label = f"{short_id}\n{'[CONFLICT]' if is_conflict else ''}".strip()
+            display_label = f"{short_id}"
             title = (
-                f"<b>Requirement: {short_id}</b><br>"
-                f"Status: {'CONFLICT' if is_conflict else node.get('status', 'Active')}<br>"
-                f"Metric: {metric or 'N/A'}<br>"
-                f"Statement: {stmt}"
+                f"<b>{short_id}</b> ({'CONFLICT' if is_conflict else 'Active'})<br>"
+                f"Metric: {metric or 'N/A'}<br>{stmt}"
             )
-            shape = "box"
-            size = 26 if is_conflict else 22
+            shape = "dot"
+            size = 20 if is_conflict else 16
         elif label_type == "Stakeholder":
             palette = NODE_COLORS["Stakeholder"]
             display_label = node.get("name", key)
-            title = f"<b>Stakeholder: {display_label}</b><br>Role: {node.get('role', '')}"
+            title = f"<b>Stakeholder: {display_label}</b><br>{node.get('role', '')}"
             shape = "dot"
-            size = 20
+            size = 15
         elif label_type == "Subsystem":
             palette = NODE_COLORS["Subsystem"]
             display_label = node.get("name", key)
-            title = f"<b>Subsystem: {display_label}</b><br>Domain: {node.get('domain', '')}"
-            shape = "diamond"
-            size = 24
+            title = f"<b>Subsystem: {display_label}</b><br>{node.get('domain', '')}"
+            shape = "dot"
+            size = 22
         else:  # Source
             palette = NODE_COLORS["Source"]
             display_label = node.get("title", key)
-            title = (
-                f"<b>Source: {display_label}</b><br>"
-                f"Type: {node.get('type', '')}<br>"
-                f"Date: {node.get('date', '')}"
-            )
-            shape = "triangle"
-            size = 18
+            title = f"<b>Source: {display_label}</b><br>{node.get('type', '')} · {node.get('date', '')}"
+            shape = "dot"
+            size = 14
+
+        is_dimmed = (
+            focus_subsystem
+            and focus_subsystem != "All"
+            and label_type == "Subsystem"
+            and node.get("name") != focus_subsystem
+        )
 
         net.add_node(
             key,
@@ -120,25 +126,26 @@ def build_graph_html(snapshot: GraphSnapshot, height: str = "640px") -> str:
             shape=shape,
             size=size,
             color=palette,
-            borderWidth=3 if key in conflicting_keys else 1.5,
-            font={"color": "#F8FAFC", "size": 13, "face": "Inter, Arial, sans-serif"},
+            borderWidth=3 if key in conflicting_keys else 2,
+            opacity=0.35 if is_dimmed else 1.0,
+            font={"color": font_color, "size": 12, "face": "Inter, system-ui, sans-serif"},
         )
 
     for edge in snapshot.edges:
         rtype = edge.get("type", "RELATED")
         is_conflict = rtype == "CONFLICTS_WITH"
-        color = EDGE_COLORS.get(rtype, "#64748B")
+        color = EDGE_COLORS.get(rtype, "#CBD5E1")
         reason = edge.get("props", {}).get("reason", "")
         tooltip = f"{rtype}" + (f": {reason}" if reason else "")
         net.add_edge(
             edge["source"],
             edge["target"],
-            label=rtype,
+            label=rtype if is_conflict else "",
             title=tooltip,
             color=color,
-            width=4.0 if is_conflict else 1.5,
+            width=3.5 if is_conflict else 1.3,
             dashes=False if is_conflict else (rtype == "CONSTRAINS"),
-            font={"color": "#FCA5A5" if is_conflict else "#94A3B8", "size": 10, "align": "middle"},
+            font={"color": "#DC2626", "size": 10, "align": "middle"},
             arrows="to",
         )
 
@@ -154,8 +161,8 @@ def build_graph_html(snapshot: GraphSnapshot, height: str = "640px") -> str:
     padding: 0;
     height: 100%;
     overflow: hidden;
-    background: #0B1120;
-    color: #F8FAFC;
+    background: #FFFFFF;
+    color: #111827;
     font-family: Inter, system-ui, -apple-system, sans-serif;
   }}
   .card {{
@@ -164,43 +171,50 @@ def build_graph_html(snapshot: GraphSnapshot, height: str = "640px") -> str:
     margin: 0 !important;
     padding: 0 !important;
   }}
-  .hc-shell {{
-    display: flex;
+  .hc-wrap {{
+    position: relative;
     width: 100%;
     height: {height};
-    border: 1px solid #1E293B;
-    border-radius: 10px;
+    background-color: #FFFFFF;
+    background-image: radial-gradient(#E5E7EB 1px, transparent 1px);
+    background-size: 18px 18px;
+    border-radius: 12px;
     overflow: hidden;
-    background: #0B1120;
-  }}
-  .hc-canvas-wrap {{
-    position: relative;
-    flex: 1 1 70%;
-    height: 100%;
-    min-width: 0;
     cursor: grab;
   }}
-  .hc-canvas-wrap:active {{
-    cursor: grabbing;
-  }}
+  .hc-wrap:active {{ cursor: grabbing; }}
   #mynetwork {{
     width: 100% !important;
     height: 100% !important;
     border: none !important;
+    background: transparent !important;
   }}
-  .hc-floating-bar {{
+  .hc-top-pills {{
     position: absolute;
     top: 12px;
     left: 12px;
     z-index: 20;
     display: flex;
     gap: 6px;
-    background: rgba(15, 23, 42, 0.88);
-    backdrop-filter: blur(6px);
-    padding: 6px 8px;
-    border-radius: 8px;
-    border: 1px solid #334155;
   }}
+  .hc-pill {{
+    background: #FFFFFF;
+    color: #374151;
+    border: 1px solid #E5E7EB;
+    border-radius: 999px;
+    padding: 5px 12px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 500;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+  }}
+  .hc-pill:hover {{ background: #F3F4F6; }}
+  .hc-pill-dark {{
+    background: #111827;
+    color: #FFFFFF;
+    border-color: #111827;
+  }}
+  .hc-pill-dark:hover {{ background: #1F2937; }}
   .hc-legend {{
     position: absolute;
     bottom: 12px;
@@ -208,107 +222,87 @@ def build_graph_html(snapshot: GraphSnapshot, height: str = "640px") -> str:
     z-index: 20;
     display: flex;
     gap: 12px;
-    background: rgba(15, 23, 42, 0.88);
-    backdrop-filter: blur(6px);
+    background: rgba(255, 255, 255, 0.94);
+    border: 1px solid #E5E7EB;
     padding: 6px 12px;
-    border-radius: 8px;
-    border: 1px solid #334155;
-    font-size: 11px;
-    color: #CBD5E1;
-    pointer-events: none;
-  }}
-  .hc-btn {{
-    background: #1E293B;
-    color: #F8FAFC;
-    border: 1px solid #475569;
-    border-radius: 6px;
-    padding: 5px 10px;
-    cursor: pointer;
-    font-size: 12px;
-    font-weight: 500;
-  }}
-  .hc-btn:hover {{ background: #334155; }}
-  .hc-inspector {{
-    flex: 0 0 340px;
-    height: 100%;
-    background: #111827;
-    border-left: 1px solid #1E293B;
-    padding: 16px;
-    overflow-y: auto;
-    font-size: 13px;
-    line-height: 1.5;
-  }}
-  .hc-inspector h3 {{
-    margin: 0 0 8px 0;
-    font-size: 14px;
-    color: #F8FAFC;
-  }}
-  .hc-badge {{
-    display: inline-block;
-    padding: 2px 9px;
     border-radius: 999px;
     font-size: 11px;
-    font-weight: 600;
-    margin-bottom: 8px;
+    color: #374151;
+    pointer-events: none;
   }}
-  .hc-badge-conflict {{ background: #991B1B; color: #FECACA; }}
-  .hc-badge-ok {{ background: #065F46; color: #A7F3D0; }}
-  .hc-badge-source {{ background: #92400E; color: #FDE68A; }}
-  .hc-badge-stakeholder {{ background: #1E40AF; color: #BFDBFE; }}
-  .hc-badge-subsystem {{ background: #5B21B6; color: #DDD6FE; }}
+  .hc-drawer {{
+    display: none;
+    position: absolute;
+    bottom: 12px;
+    right: 12px;
+    width: 340px;
+    max-height: 300px;
+    overflow-y: auto;
+    z-index: 30;
+    background: #FFFFFF;
+    border: 1px solid #E5E7EB;
+    border-radius: 12px;
+    padding: 12px 14px;
+    box-shadow: 0 10px 25px rgba(17, 24, 39, 0.12);
+    font-size: 12.5px;
+    line-height: 1.45;
+  }}
+  .hc-drawer-close {{
+    float: right;
+    cursor: pointer;
+    border: none;
+    background: #F3F4F6;
+    border-radius: 999px;
+    width: 22px;
+    height: 22px;
+    font-size: 12px;
+    color: #374151;
+  }}
   .hc-chip {{
     display: inline-block;
-    background: #1E293B;
-    border: 1px solid #475569;
-    color: #93C5FD;
+    background: #F3F4F6;
+    border: 1px solid #E5E7EB;
+    color: #1F2937;
     border-radius: 6px;
-    padding: 3px 9px;
-    margin: 4px 4px 0 0;
+    padding: 2px 8px;
+    margin: 3px 4px 0 0;
     cursor: pointer;
-    font-size: 12px;
+    font-size: 11.5px;
   }}
   .hc-chip-red {{
-    border-color: #EF4444;
-    color: #FCA5A5;
-    background: rgba(153, 27, 27, 0.25);
+    background: #FEF2F2;
+    border-color: #FCA5A5;
+    color: #B91C1C;
   }}
-  .hc-chip:hover {{ background: #334155; }}
   .hc-doc-box {{
-    margin-top: 12px;
-    background: #0B1120;
-    border: 1px solid #334155;
+    margin-top: 8px;
+    background: #F9FAFB;
+    border: 1px solid #E5E7EB;
     border-radius: 8px;
-    padding: 10px 12px;
+    padding: 8px 10px;
     white-space: pre-wrap;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 12px;
-    color: #E2E8F0;
-    max-height: 280px;
+    font-size: 11px;
+    color: #1F2937;
+    max-height: 130px;
     overflow-y: auto;
   }}
 </style>
-<div class="hc-shell" id="hc-shell">
-  <div class="hc-canvas-wrap" id="hc-canvas-wrap">
-    <div class="hc-floating-bar">
-      <button class="hc-btn" onclick="hcZoom(1.25)">➕ Zoom In</button>
-      <button class="hc-btn" onclick="hcZoom(0.8)">➖ Zoom Out</button>
-      <button class="hc-btn" onclick="hcFit()">🎯 Fit</button>
-      <button class="hc-btn" id="hc-phys-btn" onclick="hcTogglePhysics()">❄️ Freeze Layout</button>
-    </div>
-    <div class="hc-legend">
-      <span>🔴 Conflict Req</span>
-      <span>🟢 Active Req</span>
-      <span>🔵 Stakeholder</span>
-      <span>🟣 Subsystem</span>
-      <span>🟠 Source Doc</span>
-    </div>
+<div class="hc-wrap" id="hc-wrap">
+  <div class="hc-top-pills">
+    <button class="hc-pill hc-pill-dark" onclick="hcFit()">Overview</button>
+    <button class="hc-pill" onclick="hcZoom(1.25)">Zoom +</button>
+    <button class="hc-pill" onclick="hcZoom(0.8)">Zoom −</button>
+    <button class="hc-pill" id="hc-phys-btn" onclick="hcTogglePhysics()">Freeze</button>
   </div>
-  <div id="hc-inspector" class="hc-inspector">
-    <h3>🔍 Node & Document Inspector</h3>
-    <p style="color:#94A3B8; margin-top:4px;">
-      <b>Drag</b> empty space to pan · <b>Scroll</b> to zoom · <b>Click</b> any node to read its Email, Spec, Requirement, or Red Conflicts.
-    </p>
+  <div class="hc-legend">
+    <span><b style="color:#DC2626;">●</b> Conflict</span>
+    <span><b style="color:#0284C7;">●</b> Requirement</span>
+    <span><b style="color:#059669;">●</b> Stakeholder</span>
+    <span><b style="color:#111827;">●</b> Subsystem</span>
+    <span><b style="color:#D97706;">●</b> Source</span>
   </div>
+  <div id="hc-drawer" class="hc-drawer"></div>
 </div>
 <script>
   const HC_DATA = {payload_json};
@@ -316,129 +310,95 @@ def build_graph_html(snapshot: GraphSnapshot, height: str = "640px") -> str:
 
   function hcZoom(factor) {{
     if (typeof network === 'undefined') return;
-    const scale = network.getScale();
-    network.moveTo({{ scale: scale * factor, animation: {{ duration: 220 }} }});
+    network.moveTo({{ scale: network.getScale() * factor, animation: {{ duration: 200 }} }});
   }}
 
   function hcFit() {{
     if (typeof network === 'undefined') return;
-    network.fit({{ animation: {{ duration: 300 }} }});
+    network.fit({{ animation: {{ duration: 280 }} }});
   }}
 
   function hcTogglePhysics() {{
     if (typeof network === 'undefined') return;
     hcPhysicsOn = !hcPhysicsOn;
     network.setOptions({{ physics: {{ enabled: hcPhysicsOn }} }});
-    document.getElementById('hc-phys-btn').textContent = hcPhysicsOn ? '❄️ Freeze Layout' : '🔥 Unfreeze Layout';
+    document.getElementById('hc-phys-btn').textContent = hcPhysicsOn ? 'Freeze' : 'Unfreeze';
   }}
 
   function hcJump(nodeKey) {{
     if (typeof network === 'undefined') return;
     network.selectNodes([nodeKey]);
-    network.focus(nodeKey, {{ scale: 1.2, animation: {{ duration: 320 }} }});
-    hcRenderInspector(nodeKey);
+    network.focus(nodeKey, {{ scale: 1.25, animation: {{ duration: 300 }} }});
+    hcShowDrawer(nodeKey);
+  }}
+
+  function hcCloseDrawer() {{
+    document.getElementById('hc-drawer').style.display = 'none';
   }}
 
   function hcEscape(str) {{
-    return String(str || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+    return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }}
 
-  function hcRenderInspector(nodeKey) {{
-    const box = document.getElementById('hc-inspector');
+  function hcShowDrawer(nodeKey) {{
+    const box = document.getElementById('hc-drawer');
     const node = HC_DATA.nodes[nodeKey];
     if (!node) return;
-
     const label = node.label || 'Node';
     const related = HC_DATA.edges.filter(e => e.source === nodeKey || e.target === nodeKey);
 
-    let html = '';
+    let html = `<button class="hc-drawer-close" onclick="hcCloseDrawer()">✕</button>`;
     if (label === 'Source') {{
-      html += `<span class="hc-badge hc-badge-source">SOURCE · ${{hcEscape(node.type)}}</span>`;
-      html += `<h3>${{hcEscape(node.title)}}</h3>`;
-      html += `<div style="color:#94A3B8; font-size:12px;">Date: ${{hcEscape(node.date)}}</div>`;
+      html += `<div style="font-size:11px; color:#D97706; font-weight:600;">SOURCE · ${{hcEscape(node.type)}}</div>`;
+      html += `<div style="font-weight:700; font-size:14px; margin-bottom:4px;">${{hcEscape(node.title)}}</div>`;
       const extracted = related.filter(e => e.type === 'EXTRACTED_FROM').map(e => e.source);
       if (extracted.length) {{
-        html += `<div style="margin-top:10px;"><b>Extracted Requirements:</b><br>` +
-          extracted.map(k => `<span class="hc-chip" onclick="hcJump('${{k}}')">${{hcEscape(HC_DATA.nodes[k]?.id || k)}}</span>`).join('') +
-          `</div>`;
+        html += `<div>` + extracted.map(k => `<span class="hc-chip" onclick="hcJump('${{k}}')">${{hcEscape(HC_DATA.nodes[k]?.id || k)}}</span>`).join('') + `</div>`;
       }}
-      html += `<div class="hc-doc-box">${{hcEscape(node.content || '(No raw text stored)')}}</div>`;
+      html += `<div class="hc-doc-box">${{hcEscape(node.content || '(No text stored)')}}</div>`;
     }} else if (label === 'Requirement') {{
       const conflicts = related.filter(e => e.type === 'CONFLICTS_WITH');
       const isConflict = conflicts.length > 0 || node.status === 'Conflict';
-      html += `<span class="hc-badge ${{isConflict ? 'hc-badge-conflict' : 'hc-badge-ok'}}">${{isConflict ? 'CONFLICT' : 'ACTIVE REQUIREMENT'}}</span>`;
-      html += `<h3>${{hcEscape(node.id)}}</h3>`;
-      if (node.metric) html += `<div style="color:#94A3B8; font-size:12px; margin-bottom:6px;">Metric: ${{hcEscape(node.metric)}}</div>`;
-      html += `<div>${{hcEscape(node.statement)}}</div>`;
-
+      html += `<div style="font-size:11px; font-weight:600; color:${{isConflict ? '#DC2626' : '#0284C7'}};">${{isConflict ? 'CONFLICT DETECTED' : 'REQUIREMENT'}}</div>`;
+      html += `<div style="font-weight:700; font-size:14px;">${{hcEscape(node.id)}}</div>`;
+      html += `<div style="margin:4px 0;">${{hcEscape(node.statement)}}</div>`;
       const sources = related.filter(e => e.type === 'EXTRACTED_FROM').map(e => e.target);
-      const stakeholders = related.filter(e => e.type === 'REQUESTED').map(e => e.source);
-
-      if (stakeholders.length || sources.length) {{
-        html += `<div style="margin-top:10px;">`;
-        stakeholders.forEach(k => {{
-          html += `<span class="hc-chip" onclick="hcJump('${{k}}')">👤 ${{hcEscape(HC_DATA.nodes[k]?.name || k)}}</span>`;
-        }});
-        sources.forEach(k => {{
-          html += `<span class="hc-chip" onclick="hcJump('${{k}}')">📄 ${{hcEscape(HC_DATA.nodes[k]?.title || k)}}</span>`;
-        }});
-        html += `</div>`;
-      }}
-
-      if (conflicts.length) {{
-        html += `<div style="margin-top:12px;"><b>🔴 Conflicting Requirements:</b><br>`;
-        conflicts.forEach(c => {{
-          const other = c.source === nodeKey ? c.target : c.source;
-          const otherId = HC_DATA.nodes[other]?.id || other;
-          const reason = c.props?.reason || '';
-          html += `<div style="margin-top:6px;"><span class="hc-chip hc-chip-red" onclick="hcJump('${{other}}')">⚡ ${{hcEscape(otherId)}}</span>` +
-                  `<div style="color:#FCA5A5; font-size:12px; margin-top:2px;">${{hcEscape(reason)}}</div></div>`;
-        }});
-        html += `</div>`;
-      }}
-
+      sources.forEach(k => {{
+        html += `<span class="hc-chip" onclick="hcJump('${{k}}')">📄 ${{hcEscape(HC_DATA.nodes[k]?.title || k)}}</span>`;
+      }});
+      conflicts.forEach(c => {{
+        const other = c.source === nodeKey ? c.target : c.source;
+        const otherId = HC_DATA.nodes[other]?.id || other;
+        html += `<span class="hc-chip hc-chip-red" onclick="hcJump('${{other}}')">⚡ ${{hcEscape(otherId)}}</span>`;
+      }});
       if (sources.length && HC_DATA.nodes[sources[0]]?.content) {{
-        html += `<div class="hc-doc-box"><b>Source (${{hcEscape(HC_DATA.nodes[sources[0]].title)}}):</b>\n${{hcEscape(HC_DATA.nodes[sources[0]].content)}}</div>`;
+        html += `<div class="hc-doc-box">${{hcEscape(HC_DATA.nodes[sources[0]].content)}}</div>`;
       }}
     }} else if (label === 'Stakeholder') {{
-      html += `<span class="hc-badge hc-badge-stakeholder">STAKEHOLDER</span>`;
-      html += `<h3>${{hcEscape(node.name)}}</h3>`;
-      html += `<div style="color:#94A3B8; font-size:12px;">Role: ${{hcEscape(node.role)}}</div>`;
+      html += `<div style="font-size:11px; color:#059669; font-weight:600;">STAKEHOLDER</div>`;
+      html += `<div style="font-weight:700; font-size:14px;">${{hcEscape(node.name)}}</div>`;
+      html += `<div style="color:#6B7280;">${{hcEscape(node.role)}}</div>`;
       const reqs = related.filter(e => e.type === 'REQUESTED').map(e => e.target);
       if (reqs.length) {{
-        html += `<div style="margin-top:10px;"><b>Requested Requirements:</b><br>` +
-          reqs.map(k => `<span class="hc-chip" onclick="hcJump('${{k}}')">${{hcEscape(HC_DATA.nodes[k]?.id || k)}}</span>`).join('') +
-          `</div>`;
+        html += `<div style="margin-top:6px;">` + reqs.map(k => `<span class="hc-chip" onclick="hcJump('${{k}}')">${{hcEscape(HC_DATA.nodes[k]?.id || k)}}</span>`).join('') + `</div>`;
       }}
     }} else {{
-      html += `<span class="hc-badge hc-badge-subsystem">SUBSYSTEM</span>`;
-      html += `<h3>${{hcEscape(node.name)}}</h3>`;
-      html += `<div style="color:#94A3B8; font-size:12px;">Domain: ${{hcEscape(node.domain)}}</div>`;
-      const subs = related.filter(e => e.type === 'CONSTRAINS');
-      if (subs.length) {{
-        html += `<div style="margin-top:10px;"><b>Subsystem Constraints:</b><br>` +
-          subs.map(e => {{
-            const other = e.source === nodeKey ? e.target : e.source;
-            return `<span class="hc-chip" onclick="hcJump('${{other}}')">${{hcEscape(HC_DATA.nodes[other]?.name || other)}}</span>`;
-          }}).join('') +
-          `</div>`;
-      }}
+      html += `<div style="font-size:11px; color:#111827; font-weight:600;">SUBSYSTEM</div>`;
+      html += `<div style="font-weight:700; font-size:14px;">${{hcEscape(node.name)}}</div>`;
+      html += `<div style="color:#6B7280;">${{hcEscape(node.domain)}}</div>`;
     }}
 
     box.innerHTML = html;
+    box.style.display = 'block';
   }}
 
   window.addEventListener('load', function() {{
-    const canvasWrap = document.getElementById('hc-canvas-wrap');
+    const wrap = document.getElementById('hc-wrap');
     const netDiv = document.getElementById('mynetwork');
-    if (canvasWrap && netDiv) {{
-      canvasWrap.appendChild(netDiv);
-      // Remove empty PyVis card wrapper if present
+    if (wrap && netDiv) {{
+      wrap.appendChild(netDiv);
       document.querySelectorAll('.card').forEach(c => {{
-        if (!c.contains(canvasWrap)) c.remove();
+        if (!c.contains(wrap)) c.remove();
       }});
     }}
     if (typeof network !== 'undefined') {{
@@ -447,17 +407,11 @@ def build_graph_html(snapshot: GraphSnapshot, height: str = "640px") -> str:
       }});
       network.on('click', function(params) {{
         if (params.nodes && params.nodes.length > 0) {{
-          hcRenderInspector(params.nodes[0]);
-        }}
-      }});
-      network.on('doubleClick', function(params) {{
-        if (params.nodes && params.nodes.length > 0) {{
-          hcJump(params.nodes[0]);
+          hcShowDrawer(params.nodes[0]);
         }}
       }});
     }}
   }});
 </script>
 """
-
     return raw_html.replace("</body>", layout_injection + "\n</body>")
