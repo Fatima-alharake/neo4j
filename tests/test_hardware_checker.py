@@ -7,7 +7,14 @@ from pathlib import Path
 from scripts.generate_samples import generate_all, generate_pure_xml_sample
 from src.agent import HardwareCheckerAgent
 from src.exporter import generate_audit_markdown, generate_audit_pdf
-from src.extractor import ingest_document, preview_requirement_impact, propose_conflict_fixes
+from src.extractor import (
+    _chunk_text,
+    _filter_candidate_requirements,
+    detect_conflicts_batch,
+    ingest_document,
+    preview_requirement_impact,
+    propose_conflict_fixes,
+)
 from src.gamification import compute_game_state
 from src.graph_store import GraphStore
 from src.parsers import parse_bytes, parse_file
@@ -120,3 +127,26 @@ def test_whatif_fixes_export_and_pure_xml(tmp_path: Path) -> None:
     pure_doc = parse_file(pure_xml)
     res = ingest_document(store, pure_doc)
     assert len(res.requirements_added) >= 1
+
+
+def test_chunking_and_batch_conflict_detection() -> None:
+    long_text = "\n".join(f"REQ-{i:02d}: Power draw <= 12W" for i in range(1, 200))
+    chunks = _chunk_text(long_text, max_chars=1000)
+    assert len(chunks) > 1
+    assert "".join(chunks) == long_text
+
+    many_existing = [{"id": f"EX-{i:02d}", "statement": f"Power limit {i}W"} for i in range(80)]
+    filtered = _filter_candidate_requirements(
+        [{"id": "NEW-01", "statement": "Total power 24W"}],
+        many_existing,
+        max_candidates=25,
+    )
+    assert len(filtered) == 25
+
+    batch_conflicts = detect_conflicts_batch(
+        [{"id": "NEW-5G", "statement": "Client wants live 4K dashcam streaming over 5G"}],
+        [{"id": "REQ-01", "statement": "Total unit power draw <= 12W on the 12V auxiliary bus."}],
+    )
+    assert len(batch_conflicts) == 1
+    assert batch_conflicts[0][0] == "NEW-5G"
+    assert batch_conflicts[0][1] == "REQ-01"
