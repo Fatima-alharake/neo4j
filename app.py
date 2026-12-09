@@ -65,7 +65,7 @@ st.markdown(
         font-size: 13px;
         line-height: 1.3;
       }
-      .bf-xp-pill {
+      .bf-status-pill {
         display: flex;
         align-items: center;
         justify-content: flex-end;
@@ -73,28 +73,9 @@ st.markdown(
         background: #FFFFFF;
         border: 1px solid #E5E7EB;
         border-radius: 999px;
-        padding: 6px 14px;
-        font-size: 12.5px;
+        padding: 7px 14px;
+        font-size: 12px;
         color: #111827;
-      }
-      .bf-lvl-dot {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 22px;
-        height: 22px;
-        border-radius: 999px;
-        background: #10B981;
-        color: #FFFFFF;
-        font-weight: 700;
-        font-size: 11px;
-      }
-      .bf-xp-bar {
-        width: 54px;
-        height: 5px;
-        background: #E5E7EB;
-        border-radius: 999px;
-        overflow: hidden;
       }
       .bf-conflict-item {
         background: #FEF2F2;
@@ -206,15 +187,13 @@ with top_btn:
     analyze_clicked = st.button("Analyze", type="primary", use_container_width=True)
 
 with top_xp:
+    llm_badge = "🤖 LLM Active" if agent.llm is not None else "⚙️ Rule Engine (Add API Key in Setup)"
     st.markdown(
         f"""
-        <div class="bf-xp-pill">
-          <span class="bf-lvl-dot">{game.level}</span>
-          <span style="font-weight:600;">{game.rank_title}</span>
-          <div class="bf-xp-bar">
-            <div style="width:{int(game.level_progress * 100)}%; height:100%; background:#10B981;"></div>
-          </div>
-          <span style="color:#6B7280; font-size:11.5px;">{game.xp} XP</span>
+        <div class="bf-status-pill">
+          <span style="font-weight:600;">{llm_badge}</span>
+          <span style="color:#D1D5DB;">|</span>
+          <span style="color:{'#DC2626' if conflicts else '#059669'}; font-weight:600;">{len(conflicts)} Conflicts</span>
         </div>
         """,
         unsafe_allow_html=True,
@@ -405,7 +384,7 @@ with col_right:
                     st.markdown(f"**{c['from_id']} ↔ {c['to_id']}**")
                     st.caption(c["reason"])
                     if st.button(
-                        "Mark Resolved (+50 XP)",
+                        "Mark Resolved",
                         key=f"res_{idx}_{c['from_id']}_{c['to_id']}",
                         use_container_width=True,
                     ):

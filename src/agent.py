@@ -19,7 +19,7 @@ from src.extractor import (
     CANONICAL_SUBSYSTEMS,
     _extract_metric,
     _normalize_subsystem,
-    detect_conflicts_deterministic,
+    detect_conflicts,
 )
 from src.graph_store import GraphStore
 
@@ -46,7 +46,7 @@ def build_llm(config: AppConfig) -> Any | None:
     return None
 
 
-def make_graph_tools(store: GraphStore) -> list[Any]:
+def make_graph_tools(store: GraphStore, llm: Any | None = None) -> list[Any]:
     """Create LangChain read + write tools bound to the active GraphStore."""
 
     @tool
@@ -122,9 +122,10 @@ def make_graph_tools(store: GraphStore) -> list[Any]:
         store.link_requested(stakeholder, req_id)
         store.link_extracted_from(req_id, src_title)
 
-        detected = detect_conflicts_deterministic(
+        detected = detect_conflicts(
             {"id": req_id, "statement": statement, "metric": metric},
             existing,
+            llm=llm,
         )
         for a, b, reason in detected:
             store.link_conflicts_with(a, b, reason)
@@ -144,7 +145,7 @@ class HardwareCheckerAgent:
         self.store = store
         self.config = config or AppConfig()
         self.llm = build_llm(self.config)
-        self.tools = make_graph_tools(store)
+        self.tools = make_graph_tools(store, llm=self.llm)
         self._graph_agent = None
         if self.llm is not None:
             system_prompt = (

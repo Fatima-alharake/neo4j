@@ -44,6 +44,15 @@ class ExtractionResult(BaseModel):
     requirements: list[ExtractedRequirementItem] = Field(default_factory=list)
 
 
+class ConflictItem(BaseModel):
+    existing_req_id: str = Field(description="ID of the existing requirement that conflicts")
+    reason: str = Field(description="Concise engineering explanation of why they conflict")
+
+
+class ConflictDetectionResult(BaseModel):
+    conflicts: list[ConflictItem] = Field(default_factory=list)
+
+
 @dataclass
 class IngestionSummary:
     source_title: str
@@ -261,6 +270,47 @@ def detect_conflicts_deterministic(
     return conflicts
 
 
+def detect_conflicts(
+    new_req: dict[str, Any],
+    existing_reqs: list[dict[str, Any]],
+    llm: Any | None = None,
+) -> list[tuple[str, str, str]]:
+    """Detect conflicts using the LLM when configured, falling back to deterministic rules."""
+    new_id = str(new_req.get("id", ""))
+    others = [r for r in existing_reqs if r.get("id") and r.get("id") != new_id]
+    if not others:
+        return []
+
+    if llm is not None:
+        try:
+            structured_llm = llm.with_structured_output(ConflictDetectionResult)
+            existing_text = "\n".join(
+                f"- {r.get('id')}: {r.get('statement')} (Metric: {r.get('metric') or 'N/A'})"
+                for r in others
+            )
+            prompt = (
+                "You are a senior hardware systems engineer checking for requirements conflicts.\n"
+                "Compare the NEW requirement against the EXISTING requirements below.\n"
+                "Identify any physical, electrical, power, thermal, mechanical/weight, latency, "
+                "security/compliance, or BOM cost/schedule conflicts.\n"
+                "Only report genuine conflicts.\n\n"
+                f"NEW REQUIREMENT:\n- {new_id}: {new_req.get('statement')} "
+                f"(Metric: {new_req.get('metric') or 'N/A'})\n\n"
+                f"EXISTING REQUIREMENTS:\n{existing_text}"
+            )
+            result: ConflictDetectionResult = structured_llm.invoke(prompt)
+            valid_ids = {str(r.get("id")) for r in others}
+            return [
+                (new_id, c.existing_req_id, c.reason)
+                for c in result.conflicts
+                if c.existing_req_id in valid_ids
+            ]
+        except Exception:
+            pass
+
+    return detect_conflicts_deterministic(new_req, existing_reqs)
+
+
 def ingest_document(
     store: GraphStore,
     doc: ParsedDocument,
@@ -318,7 +368,7 @@ def ingest_document(
             "statement": item.statement,
             "metric": item.metric,
         }
-        detected = detect_conflicts_deterministic(new_req_dict, current_reqs)
+        detected = detect_conflicts(new_req_dict, current_reqs, llm=llm)
         for a, b, reason in detected:
             store.link_conflicts_with(a, b, reason)
             summary.conflicts_detected.append((a, b, reason))
