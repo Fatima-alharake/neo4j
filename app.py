@@ -53,16 +53,6 @@ st.markdown(
         border: 1px solid #334155;
         margin: 6px 0;
       }
-      .badge-pill {
-        display: inline-block;
-        background: rgba(30, 58, 138, 0.45);
-        border: 1px solid rgba(96, 165, 250, 0.5);
-        color: #DBEAFE;
-        border-radius: 999px;
-        padding: 2px 9px;
-        font-size: 11px;
-        margin: 3px 4px 0 0;
-      }
     </style>
     """,
     unsafe_allow_html=True,
@@ -223,10 +213,6 @@ game = compute_game_state(
 hud1, hud2, hud3 = st.columns([1.15, 1.15, 1.7], gap="medium")
 
 with hud1:
-    badges_html = "".join(
-        f'<span class="badge-pill" title="{desc}">{label}</span>'
-        for label, desc in game.badges
-    ) or '<span style="color:#64748B; font-size:12px;">Ingest specs to unlock badges</span>'
     st.markdown(
         f"""
         <div class="hud-card">
@@ -236,7 +222,6 @@ with hud1:
           <div class="bar-bg">
             <div style="width:{int(game.level_progress * 100)}%; height:100%; background:#3B82F6;"></div>
           </div>
-          <div style="margin-top:6px;">{badges_html}</div>
         </div>
         """,
         unsafe_allow_html=True,
