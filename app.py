@@ -473,14 +473,32 @@ with col_right:
         google_key = st.text_input("Google API Key", value=cfg.google_api_key, type="password")
         if st.button("Apply LLM Settings", use_container_width=True):
             cfg.llm_provider = provider
-            cfg.openai_api_key = openai_key
-            cfg.google_api_key = google_key
-            if openai_key:
-                os.environ["OPENAI_API_KEY"] = openai_key
-            if google_key:
-                os.environ["GOOGLE_API_KEY"] = google_key
+            cfg.openai_api_key = openai_key.strip()
+            cfg.google_api_key = google_key.strip()
+            if cfg.openai_api_key:
+                os.environ["OPENAI_API_KEY"] = cfg.openai_api_key
+            if cfg.google_api_key:
+                os.environ["GOOGLE_API_KEY"] = cfg.google_api_key
             agent.refresh_llm(cfg)
             st.success("LLM settings updated.")
+            st.rerun()
+
+        st.divider()
+        st.caption("**Diagnostics (Secrets / Env)**")
+        try:
+            secret_keys = list(st.secrets.keys())
+        except Exception:
+            secret_keys = []
+        st.caption(f"st.secrets keys: `{secret_keys}`")
+        st.caption(
+            f"GOOGLE_API_KEY: `{'Yes (' + str(len(cfg.google_api_key)) + ' chars)' if cfg.google_api_key else 'No'}` · "
+            f"OPENAI_API_KEY: `{'Yes' if cfg.openai_api_key else 'No'}`"
+        )
+        st.caption(f"Provider: `{cfg.llm_provider}` · Model: `{cfg.llm_model or 'default'}`")
+        if st.button("Reload Secrets", use_container_width=True):
+            st.session_state.config = AppConfig()
+            st.session_state.agent.refresh_llm(st.session_state.config)
+            st.rerun()
 
     with tab_conf:
         st.markdown(

@@ -16,12 +16,15 @@ def _get_setting(key: str, default: str = "") -> str:
     """Read a setting from environment variables, falling back to Streamlit secrets."""
     val = os.getenv(key)
     if val:
-        return val
+        return val.strip()
     try:
         import streamlit as st
 
         if key in st.secrets:
-            return str(st.secrets[key])
+            return str(st.secrets[key]).strip()
+        for section in st.secrets.values():
+            if hasattr(section, "get") and key in section:
+                return str(section[key]).strip()
     except Exception:
         pass
     return default
