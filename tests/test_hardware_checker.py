@@ -7,6 +7,7 @@ from pathlib import Path
 from scripts.generate_samples import generate_all
 from src.agent import HardwareCheckerAgent
 from src.extractor import ingest_document
+from src.gamification import compute_game_state
 from src.graph_store import GraphStore
 from src.parsers import parse_bytes, parse_file
 from src.visualizer import build_graph_html
@@ -67,3 +68,21 @@ def test_agent_query_and_add_modes(tmp_path: Path) -> None:
     after_count = len(store.get_requirements())
     assert after_count == before_count + 1
     assert "Added" in add_reply
+
+
+def test_gamification_and_resolve_conflict(tmp_path: Path) -> None:
+    generate_all(tmp_path)
+    store = GraphStore(force_memory=True)
+    for f in sorted(tmp_path.iterdir()):
+        ingest_document(store, parse_file(f))
+
+    game_before = compute_game_state(store.get_snapshot(), resolved_count=0, chat_queries=1)
+    assert game_before.ship_hp < 100
+    assert len(game_before.quests) >= 5
+    assert game_before.xp > 0
+
+    first_q = game_before.quests[0]
+    store.resolve_conflict(first_q.from_id, first_q.to_id)
+    game_after = compute_game_state(store.get_snapshot(), resolved_count=1, chat_queries=1)
+    assert len(game_after.quests) == len(game_before.quests) - 1
+    assert game_after.ship_hp > game_before.ship_hp

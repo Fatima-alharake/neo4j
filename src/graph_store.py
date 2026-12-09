@@ -288,6 +288,36 @@ class GraphStore:
         if ("Requirement", req_id_b) in self._nodes:
             self._nodes[("Requirement", req_id_b)]["status"] = "Conflict"
 
+    def resolve_conflict(self, req_id_a: str, req_id_b: str) -> None:
+        """Remove a CONFLICTS_WITH edge and restore Active status if no conflicts remain."""
+        if self._driver is not None:
+            with self._driver.session() as session:
+                session.run(
+                    "MATCH (a:Requirement {id: $a})-[c:CONFLICTS_WITH]-(b:Requirement {id: $b}) "
+                    "DELETE c",
+                    a=req_id_a,
+                    b=req_id_b,
+                )
+                for rid in (req_id_a, req_id_b):
+                    session.run(
+                        "MATCH (r:Requirement {id: $id}) "
+                        "WHERE NOT (r)-[:CONFLICTS_WITH]-() "
+                        "SET r.status = 'Active'",
+                        id=rid,
+                    )
+
+        for key in (
+            ("Requirement", req_id_a, "CONFLICTS_WITH", "Requirement", req_id_b),
+            ("Requirement", req_id_b, "CONFLICTS_WITH", "Requirement", req_id_a),
+        ):
+            self._edges.pop(key, None)
+
+        remaining = self.get_conflicts()
+        still_conflicted = {c["from_id"] for c in remaining} | {c["to_id"] for c in remaining}
+        for rid in (req_id_a, req_id_b):
+            if ("Requirement", rid) in self._nodes and rid not in still_conflicted:
+                self._nodes[("Requirement", rid)]["status"] = "Active"
+
     # ------------------------------------------------------------------
     # Query & Inspection helpers
     # ------------------------------------------------------------------
