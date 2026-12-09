@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from scripts.generate_samples import generate_all
+from scripts.generate_samples import generate_all, generate_pure_xml_sample
 from src.agent import HardwareCheckerAgent
-from src.extractor import ingest_document
+from src.exporter import generate_audit_markdown, generate_audit_pdf
+from src.extractor import ingest_document, preview_requirement_impact, propose_conflict_fixes
 from src.gamification import compute_game_state
 from src.graph_store import GraphStore
 from src.parsers import parse_bytes, parse_file
@@ -86,3 +87,36 @@ def test_gamification_and_resolve_conflict(tmp_path: Path) -> None:
     game_after = compute_game_state(store.get_snapshot(), resolved_count=1, chat_queries=1)
     assert len(game_after.quests) == len(game_before.quests) - 1
     assert game_after.ship_hp > game_before.ship_hp
+
+
+def test_whatif_fixes_export_and_pure_xml(tmp_path: Path) -> None:
+    generate_all(tmp_path)
+    pure_xml = generate_pure_xml_sample(tmp_path / "pure")
+    assert pure_xml.exists()
+
+    store = GraphStore(force_memory=True)
+    for f in sorted(tmp_path.glob("*.*")):
+        ingest_document(store, parse_file(f))
+
+    # What-If Preview should NOT mutate graph
+    before = len(store.get_requirements())
+    pv = preview_requirement_impact(store, "Device must operate in IP69K washdown environments.")
+    assert len(store.get_requirements()) == before
+    assert len(pv["conflicts"]) >= 1
+
+    # AI Fix Proposals
+    fixes = propose_conflict_fixes("REQ-04", "RSA-4096", "REQ-03", "50ms latency", "85ms RSA-4096 breaks 50ms")
+    assert len(fixes) >= 2
+
+    # Export Markdown & PDF
+    snap = store.get_snapshot()
+    conflicts = store.get_conflicts()
+    md = generate_audit_markdown(snap, conflicts)
+    pdf_bytes = generate_audit_pdf(snap, conflicts)
+    assert "Conflict Audit Report" in md
+    assert pdf_bytes.startswith(b"%PDF")
+
+    # PURE XML ingestion
+    pure_doc = parse_file(pure_xml)
+    res = ingest_document(store, pure_doc)
+    assert len(res.requirements_added) >= 1

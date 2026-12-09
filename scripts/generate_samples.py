@@ -135,7 +135,41 @@ def generate_all(output_dir: Path | None = None) -> list[Path]:
     return created
 
 
+def generate_pure_xml_sample(output_dir: Path | None = None) -> Path:
+    """Generate a PURE-style Vehicle Infrastructure Integration (VII DUAP) XML spec sample."""
+    target = output_dir or (Path(__file__).resolve().parent.parent / "data" / "pure_samples")
+    target.mkdir(parents=True, exist_ok=True)
+    xml_path = target / "PURE_VII_DUAP_Sample.xml"
+    xml_content = """<?xml version="1.0" encoding="UTF-8"?>
+<specification name="VII-DUAP-Michigan-DOT" source="PURE Dataset (Zenodo 1414117)">
+  <requirement id="VII-REQ-01">
+    <subsystem>Comms/Firmware</subsystem>
+    <stakeholder>Michigan DOT Safety Lead</stakeholder>
+    <statement>On-board unit shall broadcast BSM safety telemetry every 100ms with latency &lt;= 50ms.</statement>
+  </requirement>
+  <requirement id="VII-REQ-02">
+    <subsystem>Power</subsystem>
+    <stakeholder>Vehicle OEM Power Lead</stakeholder>
+    <statement>Roadside and on-board telemetry unit power draw &lt;= 12W during continuous 12V operation.</statement>
+  </requirement>
+  <requirement id="VII-REQ-03">
+    <subsystem>Mechanical/Chassis</subsystem>
+    <stakeholder>Field Deployment Lead</stakeholder>
+    <statement>Enclosure shall meet IP67 weatherproofing with passive thermal dissipation and weight &lt; 450g.</statement>
+  </requirement>
+  <requirement id="VII-REQ-04">
+    <subsystem>Security</subsystem>
+    <stakeholder>VII Security Lead</stakeholder>
+    <statement>All V2I messages shall be signed using FIPS 140-2 hardware-backed cryptography.</statement>
+  </requirement>
+</specification>
+"""
+    xml_path.write_text(xml_content, encoding="utf-8")
+    return xml_path
+
+
 if __name__ == "__main__":
     files = generate_all()
-    for f in files:
+    pure_file = generate_pure_xml_sample()
+    for f in [*files, pure_file]:
         print(f"Generated: {f}")

@@ -374,3 +374,100 @@ def ingest_document(
             summary.conflicts_detected.append((a, b, reason))
 
     return summary
+
+
+def propose_conflict_fixes(
+    from_id: str,
+    from_statement: str,
+    to_id: str,
+    to_statement: str,
+    reason: str,
+    llm: Any | None = None,
+) -> list[str]:
+    """Propose concrete engineering trade-off options to resolve a conflict."""
+    if llm is not None:
+        try:
+            prompt = (
+                "You are a principal hardware systems engineer. Propose 3 concise, concrete "
+                "engineering trade-off options (with estimated cost, power, weight, or schedule impact) "
+                "to resolve the conflict below. Return each option as a short bullet point.\n\n"
+                f"Requirement A ({from_id}): {from_statement}\n"
+                f"Requirement B ({to_id}): {to_statement}\n"
+                f"Conflict Reason: {reason}"
+            )
+            resp = llm.invoke(prompt)
+            text = str(getattr(resp, "content", resp)).strip()
+            lines = [ln.lstrip("-*• ").strip() for ln in text.splitlines() if ln.strip()]
+            if lines:
+                return lines[:4]
+        except Exception:
+            pass
+
+    low = (reason + " " + from_statement + " " + to_statement).lower()
+    if "rsa-4096" in low or "50ms" in low or "85ms" in low:
+        return [
+            "Add a dedicated hardware HSM / crypto accelerator (+EUR 12 BOM, <5ms latency).",
+            "Switch telemetry signing to ECDSA P-256 (cuts MCU latency from 85ms to ~12ms, requires compliance waiver).",
+            "Relax V2I safety alert budget from 50ms to 100ms for encrypted packets (requires safety sign-off).",
+        ]
+    if "hsm" in low or "eur 180" in low or "pcb redesign" in low:
+        return [
+            "Increase unit BOM cap from EUR 180 to EUR 210 to accommodate HSM / thermal upgrades.",
+            "Defer 4K streaming + HSM to Rev-B (Q4) and ship telemetry-only Rev-A in Q3.",
+            "Offload video encoding to an external dashcam module over USB/Ethernet (no main PCB redesign).",
+        ]
+    if "24w" in low or "12w" in low or "heatsink" in low or "fanless" in low or "450g" in low:
+        return [
+            "Drop 4K live streaming to 1080p H.265 event-triggered clips (keeps peak power <= 14W).",
+            "Raise mechanical weight cap from 450g to 750g for a passive die-cast aluminum finned chassis (stays fanless IP67).",
+            "Upgrade auxiliary power feed to 24V/2A or add an inline DC-DC regulator.",
+        ]
+    if "7.5v" in low or "cold-crank" in low:
+        return [
+            "Add a wide-input buck-boost pre-regulator (6V-36V) on the 5G modem rail (+EUR 6 BOM).",
+            "Add a supercapacitor hold-up bank to bridge 7.5V cold-crank dips without modem brownout.",
+            "Implement graceful 5G modem brownout shedding during -20 deg C cranking events.",
+        ]
+    if "ip69k" in low:
+        return [
+            "Use a sealed die-cast IP69K enclosure with hydrophobic ePTFE pressure-equalization vent (no fan).",
+            "Restrict IP69K washdown requirement to external connectors only via M12/Deutsch sealed harnesses.",
+        ]
+    return [
+        f"Negotiate a spec waiver on {from_id} or {to_id} with the owning subsystem lead.",
+        "Split conflicting capabilities into a phased hardware revision (Rev-A vs Rev-B).",
+    ]
+
+
+def preview_requirement_impact(
+    store: GraphStore,
+    statement: str,
+    llm: Any | None = None,
+) -> dict[str, Any]:
+    """Simulate adding a requirement without mutating the graph (What-If Preview)."""
+    existing = store.get_requirements()
+    candidate_id = f"PREVIEW-{len(existing) + 1:02d}"
+    metric = _extract_metric(statement)
+    subsystem = _normalize_subsystem(statement)
+
+    detected = detect_conflicts(
+        {"id": candidate_id, "statement": statement, "metric": metric},
+        existing,
+        llm=llm,
+    )
+
+    impacted_subsystems: set[str] = {subsystem}
+    for _, existing_id, _ in detected:
+        ctx = store.get_requirement_context(existing_id)
+        for s in ctx.get("subsystems", []):
+            if s.get("name"):
+                impacted_subsystems.add(s["name"])
+
+    return {
+        "candidate_id": candidate_id,
+        "statement": statement,
+        "metric": metric,
+        "subsystem": subsystem,
+        "conflicts": detected,
+        "impacted_subsystems": sorted(impacted_subsystems),
+    }

@@ -9,7 +9,13 @@ import streamlit.components.v1 as components
 
 from src.agent import HardwareCheckerAgent
 from src.config import AppConfig
-from src.extractor import CANONICAL_SUBSYSTEMS, ingest_document
+from src.exporter import generate_audit_markdown, generate_audit_pdf
+from src.extractor import (
+    CANONICAL_SUBSYSTEMS,
+    ingest_document,
+    preview_requirement_impact,
+    propose_conflict_fixes,
+)
 from src.gamification import compute_game_state
 from src.graph_store import GraphStore
 from src.parsers import parse_file, parse_uploaded_file
@@ -135,6 +141,12 @@ if "chat_queries" not in st.session_state:
 if "focus_subsystem" not in st.session_state:
     st.session_state.focus_subsystem = "All"
 
+if "whatif_preview" not in st.session_state:
+    st.session_state.whatif_preview = None
+
+if "fix_proposals" not in st.session_state:
+    st.session_state.fix_proposals = {}
+
 if "messages" not in st.session_state:
     st.session_state.messages = [
         {
@@ -162,9 +174,9 @@ game = compute_game_state(
 )
 
 # ------------------------------------------------------------------
-# Top Bar: Brand + Search/Query Input + Subtle Rank/XP Pill
+# Top Bar: Brand + Search/Query Input + Analyze / What-If + Status Pill
 # ------------------------------------------------------------------
-top_brand, top_input, top_btn, top_xp = st.columns([1.3, 4.0, 0.9, 1.8], gap="small")
+top_brand, top_input, top_btn, top_whatif, top_xp = st.columns([1.25, 3.55, 0.85, 0.85, 1.75], gap="small")
 
 with top_brand:
     st.markdown(
@@ -186,6 +198,9 @@ with top_input:
 with top_btn:
     analyze_clicked = st.button("Analyze", type="primary", use_container_width=True)
 
+with top_whatif:
+    whatif_clicked = st.button("What-If", help="Preview conflicts before committing to the graph", use_container_width=True)
+
 with top_xp:
     llm_badge = "🤖 LLM Active" if agent.llm is not None else "⚙️ Rule Engine (Add API Key in Setup)"
     st.markdown(
@@ -200,10 +215,20 @@ with top_xp:
     )
 
 if analyze_clicked and query_text.strip():
+    st.session_state.whatif_preview = None
     st.session_state.messages.append({"role": "user", "content": query_text.strip()})
     reply = agent.chat(query_text.strip())
     st.session_state.messages.append({"role": "assistant", "content": reply})
     st.session_state.chat_queries += 1
+    st.rerun()
+
+if whatif_clicked and query_text.strip():
+    clean_stmt = query_text.strip()
+    for prefix in ("add requirement:", "new requirement:", "add constraint:"):
+        if clean_stmt.lower().startswith(prefix):
+            clean_stmt = clean_stmt[len(prefix):].strip()
+            break
+    st.session_state.whatif_preview = preview_requirement_impact(store, clean_stmt, llm=agent.llm)
     st.rerun()
 
 st.write("")
@@ -277,6 +302,33 @@ with col_right:
     )
 
     with tab_ans:
+        if st.session_state.whatif_preview:
+            pv = st.session_state.whatif_preview
+            with st.container(border=True):
+                st.markdown(f"**🔍 What-If Impact Preview** (`{pv['subsystem']}`)")
+                st.caption(pv["statement"])
+                if pv["conflicts"]:
+                    st.error(
+                        f"⚠️ Would trigger **{len(pv['conflicts'])} conflict(s)** "
+                        f"(Impacted: {', '.join(pv['impacted_subsystems'])}):"
+                    )
+                    for _, ex_id, reason in pv["conflicts"]:
+                        st.markdown(f"- 🔴 **{ex_id}**: {reason}")
+                else:
+                    st.success("✅ No conflicts predicted against existing requirements.")
+                b_commit, b_dismiss = st.columns(2)
+                with b_commit:
+                    if st.button("Commit to Graph", type="primary", use_container_width=True):
+                        reply = agent.chat(f"Add requirement: {pv['statement']}")
+                        st.session_state.messages.append({"role": "user", "content": f"Add requirement: {pv['statement']}"})
+                        st.session_state.messages.append({"role": "assistant", "content": reply})
+                        st.session_state.whatif_preview = None
+                        st.rerun()
+                with b_dismiss:
+                    if st.button("Dismiss Preview", use_container_width=True):
+                        st.session_state.whatif_preview = None
+                        st.rerun()
+
         c1, c2 = st.columns(2)
         quick_q = None
         with c1:
@@ -323,6 +375,14 @@ with col_right:
                     ingest_document(store, doc, llm=agent.llm)
             st.rerun()
 
+        if st.button("Load PURE VII DUAP (.xml) Sample", use_container_width=True):
+            from scripts.generate_samples import generate_pure_xml_sample
+
+            pure_path = generate_pure_xml_sample(cfg.sample_specs_dir.parent / "pure_samples")
+            doc = parse_file(pure_path)
+            ingest_document(store, doc, llm=agent.llm)
+            st.rerun()
+
         uploaded = st.file_uploader(
             "Upload PDF, DOCX, TXT, or XML",
             type=["pdf", "docx", "txt", "xml"],
@@ -351,18 +411,42 @@ with col_right:
         if not conflicts:
             st.success("All conflicts resolved. Readiness: 100%.")
         else:
+            req_map = {r.get("id"): r.get("statement", "") for r in reqs}
             for idx, c in enumerate(conflicts):
+                pair_key = f"{c['from_id']}__{c['to_id']}"
                 with st.container(border=True):
                     st.markdown(f"**{c['from_id']} ↔ {c['to_id']}**")
                     st.caption(c["reason"])
-                    if st.button(
-                        "Mark Resolved",
-                        key=f"res_{idx}_{c['from_id']}_{c['to_id']}",
-                        use_container_width=True,
-                    ):
-                        store.resolve_conflict(c["from_id"], c["to_id"])
-                        st.session_state.resolved_count += 1
-                        st.rerun()
+                    if pair_key in st.session_state.fix_proposals:
+                        st.info("**Suggested Engineering Trade-Offs:**")
+                        for opt in st.session_state.fix_proposals[pair_key]:
+                            st.markdown(f"- {opt}")
+                    b_fix, b_res = st.columns(2)
+                    with b_fix:
+                        if st.button(
+                            "💡 AI Fix Proposal",
+                            key=f"fix_{idx}_{pair_key}",
+                            use_container_width=True,
+                        ):
+                            st.session_state.fix_proposals[pair_key] = propose_conflict_fixes(
+                                c["from_id"],
+                                req_map.get(c["from_id"], ""),
+                                c["to_id"],
+                                req_map.get(c["to_id"], ""),
+                                c["reason"],
+                                llm=agent.llm,
+                            )
+                            st.rerun()
+                    with b_res:
+                        if st.button(
+                            "Mark Resolved",
+                            key=f"res_{idx}_{pair_key}",
+                            use_container_width=True,
+                        ):
+                            store.resolve_conflict(c["from_id"], c["to_id"])
+                            st.session_state.resolved_count += 1
+                            st.session_state.fix_proposals.pop(pair_key, None)
+                            st.rerun()
 
         if st.button("Clear Graph & Reset", use_container_width=True):
             store.clear_all()
@@ -403,6 +487,24 @@ with col_right:
             f'<div class="bf-section-label">Conflicts ({len(conflicts)})</div>',
             unsafe_allow_html=True,
         )
+        ex1, ex2 = st.columns(2)
+        with ex1:
+            st.download_button(
+                "Export Audit (.md)",
+                data=generate_audit_markdown(snapshot, conflicts),
+                file_name="hardware_checker_audit.md",
+                mime="text/markdown",
+                use_container_width=True,
+            )
+        with ex2:
+            st.download_button(
+                "Export Audit (.pdf)",
+                data=generate_audit_pdf(snapshot, conflicts),
+                file_name="hardware_checker_audit.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+            )
+        st.write("")
         if not conflicts:
             st.caption("No active conflicts.")
         else:
