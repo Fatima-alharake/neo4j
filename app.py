@@ -25,7 +25,7 @@ st.markdown(
     """
     <style>
       .block-container {
-        padding-top: 1.2rem;
+        padding-top: 3.75rem;
         padding-bottom: 1.5rem;
         max-width: 100%;
       }
@@ -372,8 +372,16 @@ with tab_docs:
     with col_c:
         st.subheader(f"🔴 Conflict Matrix ({len(conflicts)})")
         if conflicts:
-            for c in conflicts:
-                st.error(f"**{c['from_id']}** `-[:CONFLICTS_WITH]->` **{c['to_id']}**\n\n{c['reason']}")
+            for idx, c in enumerate(conflicts):
+                c1, c2 = st.columns([4, 1])
+                with c1:
+                    st.error(f"**{c['from_id']}** `-[:CONFLICTS_WITH]->` **{c['to_id']}**\n\n{c['reason']}")
+                with c2:
+                    if st.button("✅ Resolve", key=f"doc_res_{idx}_{c['from_id']}_{c['to_id']}", use_container_width=True):
+                        store.resolve_conflict(c["from_id"], c["to_id"])
+                        st.session_state.resolved_count += 1
+                        st.toast(f"Resolved {c['from_id']} ↔ {c['to_id']} (+50 XP)", icon="🛡️")
+                        st.rerun()
         else:
             st.success("No conflicts detected.")
 
