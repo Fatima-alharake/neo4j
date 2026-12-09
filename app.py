@@ -256,25 +256,6 @@ with col_left:
             st.session_state.focus_subsystem = chosen_sub
             st.rerun()
 
-    with st.container(border=True):
-        st.markdown(
-            f'<div class="bf-section-label">Conflicts ({len(conflicts)})</div>',
-            unsafe_allow_html=True,
-        )
-        if not conflicts:
-            st.caption("No active conflicts.")
-        else:
-            for c in conflicts[:6]:
-                st.markdown(
-                    f"""
-                    <div class="bf-conflict-item">
-                      <b style="color:#DC2626;">{c['from_id']} ↔ {c['to_id']}</b><br>
-                      <span style="color:#4B5563;">{c['reason']}</span>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
-
 # === CENTER PANE: Interactive Light-Mode Graph ===
 with col_center:
     if snapshot.nodes:
@@ -298,10 +279,16 @@ with col_center:
             unsafe_allow_html=True,
         )
 
-# === RIGHT PANE: Answer, Documents, Resolve, Setup ===
+# === RIGHT PANE: Answer, Documents, Resolve, Setup, Conflicts ===
 with col_right:
-    tab_ans, tab_docs, tab_res, tab_cfg = st.tabs(
-        ["Answer", f"Documents ({len(sources)})", f"Resolve ({len(conflicts)})", "Setup"]
+    tab_ans, tab_docs, tab_res, tab_cfg, tab_conf = st.tabs(
+        [
+            "Answer",
+            f"Documents ({len(sources)})",
+            f"Resolve ({len(conflicts)})",
+            "Setup",
+            f"Conflicts ({len(conflicts)})",
+        ]
     )
 
     with tab_ans:
@@ -425,3 +412,22 @@ with col_right:
                 os.environ["GOOGLE_API_KEY"] = google_key
             agent.refresh_llm(cfg)
             st.success("LLM settings updated.")
+
+    with tab_conf:
+        st.markdown(
+            f'<div class="bf-section-label">Conflicts ({len(conflicts)})</div>',
+            unsafe_allow_html=True,
+        )
+        if not conflicts:
+            st.caption("No active conflicts.")
+        else:
+            for c in conflicts:
+                st.markdown(
+                    f"""
+                    <div class="bf-conflict-item">
+                      <b style="color:#DC2626;">{c['from_id']} ↔ {c['to_id']}</b><br>
+                      <span style="color:#4B5563;">{c['reason']}</span>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
