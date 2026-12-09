@@ -208,56 +208,41 @@ if analyze_clicked and query_text.strip():
 
 st.write("")
 
+# Compact horizontal Agents status strip
+db_label = f"Neo4j ({store.uri})" if store.mode == "neo4j" else "In-Memory Graph"
+st.markdown(
+    f"""
+    <div class="bf-card" style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; padding:10px 16px;">
+      <div style="font-size:12px;"><span class="bf-check">✓</span> <b>Document Parser</b> <span style="color:#6B7280;">· {len(sources)} source(s)</span></div>
+      <div style="font-size:12px;"><span class="bf-check">✓</span> <b>Graph Builder</b> <span style="color:#6B7280;">· {len(reqs)} reqs ({db_label})</span></div>
+      <div style="font-size:12px;"><span class="bf-check">✓</span> <b>Conflict Analyst</b> <span style="color:#6B7280;">· {len(conflicts)} conflict(s) · Readiness {game.ship_hp}%</span></div>
+      <div style="font-size:12px;"><span class="bf-check">✓</span> <b>Synthesis</b> <span style="color:#6B7280;">· Ready for query &amp; updates</span></div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
 # ------------------------------------------------------------------
-# 3-Pane Workspace Layout (Agents/Subsystems/Conflicts | Graph | Inspector)
+# 2-Pane Workspace Layout (Graph + Subsystems | Right Inspector Tabs)
 # ------------------------------------------------------------------
-col_left, col_center, col_right = st.columns([1.05, 2.05, 1.35], gap="medium")
+col_center, col_right = st.columns([1.65, 1.05], gap="large")
 
-# === LEFT PANE: Agents, Subsystems, Conflicts ===
-with col_left:
-    db_label = f"Neo4j ({store.uri})" if store.mode == "neo4j" else "In-Memory Graph"
-    st.markdown(
-        f"""
-        <div class="bf-card">
-          <div class="bf-section-label">Agents</div>
-          <div class="bf-agent-row">
-            <span class="bf-check">✓</span>
-            <div><b>Document Parser</b><br><span style="color:#6B7280;">{len(sources)} source(s) ingested</span></div>
-          </div>
-          <div class="bf-agent-row">
-            <span class="bf-check">✓</span>
-            <div><b>Graph Builder</b><br><span style="color:#6B7280;">{len(reqs)} requirements in {db_label}</span></div>
-          </div>
-          <div class="bf-agent-row">
-            <span class="bf-check">✓</span>
-            <div><b>Conflict Analyst</b><br><span style="color:#6B7280;">{len(conflicts)} active conflict(s) · Readiness {game.ship_hp}%</span></div>
-          </div>
-          <div class="bf-agent-row" style="margin-bottom:0;">
-            <span class="bf-check">✓</span>
-            <div><b>Synthesis</b><br><span style="color:#6B7280;">Ready for query &amp; updates</span></div>
-          </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    with st.container(border=True):
-        st.markdown('<div class="bf-section-label">Subsystems</div>', unsafe_allow_html=True)
-        sub_options = ["All"] + list(CANONICAL_SUBSYSTEMS.keys())
-        chosen_sub = st.radio(
-            "Filter Subsystem",
-            sub_options,
-            index=sub_options.index(st.session_state.focus_subsystem)
-            if st.session_state.focus_subsystem in sub_options
-            else 0,
-            label_visibility="collapsed",
-        )
-        if chosen_sub != st.session_state.focus_subsystem:
-            st.session_state.focus_subsystem = chosen_sub
-            st.rerun()
-
-# === CENTER PANE: Interactive Light-Mode Graph ===
+# === LEFT/MAIN PANE: Subsystem Filter + Interactive Light-Mode Graph ===
 with col_center:
+    sub_options = ["All"] + list(CANONICAL_SUBSYSTEMS.keys())
+    chosen_sub = st.radio(
+        "Subsystem Focus",
+        sub_options,
+        index=sub_options.index(st.session_state.focus_subsystem)
+        if st.session_state.focus_subsystem in sub_options
+        else 0,
+        horizontal=True,
+        label_visibility="collapsed",
+    )
+    if chosen_sub != st.session_state.focus_subsystem:
+        st.session_state.focus_subsystem = chosen_sub
+        st.rerun()
+
     if snapshot.nodes:
         html = build_graph_html(
             snapshot,
