@@ -10,6 +10,7 @@ from src.exporter import generate_audit_markdown, generate_audit_pdf
 from src.extractor import (
     _chunk_text,
     _filter_candidate_requirements,
+    _unwrap_llm_text,
     detect_conflicts_batch,
     ingest_document,
     preview_requirement_impact,
@@ -178,3 +179,15 @@ def test_custom_subsystem_preserved() -> None:
     ingest_document(store, doc)
     subs = {n.get("name") for n in store.get_snapshot().nodes if n.get("label") == "Subsystem"}
     assert "Optics & LiDAR" in subs
+
+    # Deduplication & Finance subsystem
+    agent = HardwareCheckerAgent(store)
+    r1 = agent.chat("Add requirement: Unit BOM cost must stay under EUR 180.")
+    r2 = agent.chat("Add requirement: Unit BOM cost must stay under EUR 180.")
+    assert "Added" in r1
+    assert "already exists" in r2
+    subs2 = {n.get("name") for n in store.get_snapshot().nodes if n.get("label") == "Subsystem"}
+    assert "Finance" in subs2
+
+    # Unwrap list-of-blocks response in extractor
+    assert _unwrap_llm_text([{"type": "text", "text": "Option 1", "extras": {"signature": "x"}}]) == "Option 1"

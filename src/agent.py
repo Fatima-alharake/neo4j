@@ -142,26 +142,50 @@ def make_graph_tools(store: GraphStore, llm: Any | None = None) -> list[Any]:
     def add_requirement_to_graph(
         statement: str,
         stakeholder: str = "Systems Lead",
-        subsystem: str = "Mechanical/Chassis",
+        subsystem: str = "",
     ) -> str:
-        """Insert a new Requirement node via MERGE, check neighbors for conflicts, and update the graph."""
+        """Insert a new Requirement node via MERGE (deduplicating similar existing requirements), check neighbors for conflicts, and update the graph.
+
+        Args:
+            statement: Clear requirement statement.
+            stakeholder: Human team/role name (e.g. 'Client PM', 'Finance Lead', 'Thermal Lead'). Never use 'input text'.
+            subsystem: Engineering or business domain (e.g. 'Power', 'Mechanical/Chassis', 'Comms/Firmware', 'Security', 'Finance').
+        """
         existing = store.get_requirements()
+        clean_stmt = statement.strip()
+
+        # Deduplicate: avoid creating duplicate nodes if the same requirement already exists
+        norm_new = set(re.findall(r"[a-z0-9]+", clean_stmt.lower()))
+        for ex in existing:
+            ex_stmt = str(ex.get("statement", ""))
+            norm_ex = set(re.findall(r"[a-z0-9]+", ex_stmt.lower()))
+            if norm_new and norm_ex:
+                overlap = len(norm_new & norm_ex) / max(len(norm_new), len(norm_ex))
+                if overlap >= 0.8:
+                    return (
+                        f"Requirement `{ex.get('id')}` already exists with the same/similar statement: "
+                        f"'{ex_stmt}'. Did not create a duplicate."
+                    )
+
         next_num = len(existing) + 1
         req_id = f"REQ-{next_num:02d}"
-        sub = _normalize_subsystem(subsystem + " " + statement)
-        store.merge_subsystem(sub, CANONICAL_SUBSYSTEMS.get(sub, sub))
-        store.merge_stakeholder(stakeholder, stakeholder)
-        store.link_belongs_to(stakeholder, sub)
+        raw_sub = subsystem.strip() or clean_stmt
+        sub = _normalize_subsystem(raw_sub, allow_custom=bool(subsystem.strip()))
+        clean_stakeholder = stakeholder.strip() if stakeholder and stakeholder.strip().lower() not in ("input text", "chat_input", "user") else f"{sub} Lead"
 
-        src_title = "Chat_Input"
-        store.merge_source(src_title, "Chat Request", dt.date.today().isoformat())
-        metric = _extract_metric(statement)
-        store.merge_requirement(req_id, statement, metric=metric, status="Active")
-        store.link_requested(stakeholder, req_id)
+        store.merge_subsystem(sub, CANONICAL_SUBSYSTEMS.get(sub, sub))
+        store.merge_stakeholder(clean_stakeholder, clean_stakeholder)
+        store.link_belongs_to(clean_stakeholder, sub)
+
+        src_title = "Interactive Spec Update"
+        store.merge_source(src_title, "Spec Update", dt.date.today().isoformat())
+        metric = _extract_metric(clean_stmt)
+        store.merge_requirement(req_id, clean_stmt, metric=metric, status="Active")
+        store.link_requested(clean_stakeholder, req_id)
         store.link_extracted_from(req_id, src_title)
 
         detected = detect_conflicts(
-            {"id": req_id, "statement": statement, "metric": metric},
+            {"id": req_id, "statement": clean_stmt, "metric": metric},
             existing,
             llm=llm,
         )
@@ -169,9 +193,9 @@ def make_graph_tools(store: GraphStore, llm: Any | None = None) -> list[Any]:
             store.link_conflicts_with(a, b, reason)
 
         if detected:
-            conflict_lines = "\n".join(f"  - [RED] {a} -> {b}: {r}" for a, b, r in detected)
-            return f"Added {req_id}: '{statement}' (Subsystem: {sub}).\nConflicts detected:\n{conflict_lines}"
-        return f"Added {req_id}: '{statement}' (Subsystem: {sub}). No immediate conflicts detected."
+            conflict_lines = "\n".join(f"  - 🔴 {a} -> {b}: {r}" for a, b, r in detected)
+            return f"Added {req_id}: '{clean_stmt}' (Subsystem: {sub}).\nConflicts detected:\n{conflict_lines}"
+        return f"Added {req_id}: '{clean_stmt}' (Subsystem: {sub}). No immediate conflicts detected."
 
     @tool
     def remove_requirement_from_graph(req_id: str) -> str:
@@ -182,20 +206,36 @@ def make_graph_tools(store: GraphStore, llm: Any | None = None) -> list[Any]:
         return f"Requirement `{req_id.strip()}` was not found in the knowledge graph."
 
     @tool
-    def update_requirement_in_graph(req_id: str, new_statement: str) -> str:
-        """Modify an existing Requirement's statement/metric and re-evaluate its conflicts."""
+    def update_requirement_in_graph(
+        req_id: str,
+        new_statement: str = "",
+        subsystem: str = "",
+    ) -> str:
+        """Modify an existing Requirement's statement, metric, and/or subsystem, and re-evaluate its conflicts."""
         rid = req_id.strip()
         existing = store.get_requirements()
-        if not any(r.get("id") == rid for r in existing):
+        current = next((r for r in existing if r.get("id") == rid), None)
+        if current is None:
             return f"Requirement `{rid}` was not found in the knowledge graph."
 
-        metric = _extract_metric(new_statement)
+        final_stmt = new_statement.strip() or str(current.get("statement", ""))
+        metric = _extract_metric(final_stmt)
         store.clear_conflicts_for(rid)
-        store.merge_requirement(rid, new_statement.strip(), metric=metric, status="Active")
+        store.merge_requirement(rid, final_stmt, metric=metric, status="Active")
+
+        sub_msg = ""
+        if subsystem.strip():
+            sub = _normalize_subsystem(subsystem.strip(), allow_custom=True)
+            store.merge_subsystem(sub, CANONICAL_SUBSYSTEMS.get(sub, sub))
+            lead = f"{sub} Lead"
+            store.merge_stakeholder(lead, lead)
+            store.link_belongs_to(lead, sub)
+            store.link_requested(lead, rid)
+            sub_msg = f" (Moved/linked to Subsystem: {sub})"
 
         others = [r for r in store.get_requirements() if r.get("id") != rid]
         detected = detect_conflicts(
-            {"id": rid, "statement": new_statement.strip(), "metric": metric},
+            {"id": rid, "statement": final_stmt, "metric": metric},
             others,
             llm=llm,
         )
@@ -204,8 +244,8 @@ def make_graph_tools(store: GraphStore, llm: Any | None = None) -> list[Any]:
 
         if detected:
             conflict_lines = "\n".join(f"  - 🔴 {a} -> {b}: {r}" for a, b, r in detected)
-            return f"Updated `{rid}`: '{new_statement.strip()}'.\nConflicts detected:\n{conflict_lines}"
-        return f"Updated `{rid}`: '{new_statement.strip()}'. No conflicts remain."
+            return f"Updated `{rid}`{sub_msg}: '{final_stmt}'.\nConflicts detected:\n{conflict_lines}"
+        return f"Updated `{rid}`{sub_msg}: '{final_stmt}'. No conflicts remain."
 
     return [
         query_graph_state,
@@ -250,13 +290,14 @@ class HardwareCheckerAgent:
                 "Nodes: Stakeholder, Subsystem, Requirement, Source.\n"
                 "Relationships: BELONGS_TO, CONSTRAINS, REQUESTED, EXTRACTED_FROM, CONFLICTS_WITH.\n"
                 "- In Query Mode, ALWAYS call query_graph_state or get_conflict_chains first, "
-                "give a direct YES/NO answer when asked, list impacted subsystems, and highlight conflicts with 🔴 and Markdown bold (never use raw HTML like <font>).\n"
-                "- In Add Mode (when user asks to add a requirement or change request), call add_requirement_to_graph "
-                "and report any newly detected conflicts.\n"
+                "give a direct YES/NO answer when asked, list impacted subsystems, and highlight conflicts with 🔴 and Markdown bold (never use raw HTML like <font>). "
+                "NEVER call add_requirement_to_graph when the user is only asking a question about a requirement or limit.\n"
+                "- In Add Mode (ONLY when user explicitly asks to add a new requirement or change request), call add_requirement_to_graph "
+                "(use a clean subsystem like 'Finance', 'Power', 'Mechanical/Chassis', 'Comms/Firmware', 'Security' and a real role like 'Finance Lead' for stakeholder).\n"
                 "- In Remove/Delete Mode (when user asks to remove or delete a requirement), look up its ID if needed "
                 "and call remove_requirement_from_graph.\n"
-                "- In Modify/Update Mode (when user asks to modify, change, or update an existing requirement), "
-                "call update_requirement_in_graph."
+                "- In Modify/Update Mode (when user asks to modify, change, move subsystem, or update an existing requirement), "
+                "call update_requirement_in_graph (pass subsystem='Finance' etc. if moving subsystems)."
             )
             self._graph_agent = create_react_agent(self.llm, self.tools, prompt=system_prompt)
 

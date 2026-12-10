@@ -72,7 +72,14 @@ class IngestionSummary:
 
 def _normalize_subsystem(raw: str, allow_custom: bool = False) -> str:
     low = raw.lower().strip()
-    if any(k in low for k in ("power", "12v", "watt", "24w", "12w", "7.5v", "cold-crank", "bom", "eur")):
+    if allow_custom and raw.strip() and low not in ("power", "mechanical/chassis", "comms/firmware", "security"):
+        # Preserve explicit custom subsystem names like Finance, Optics, Braking, etc.
+        if any(k in low for k in ("finance", "cost", "budget", "bom", "pricing")):
+            return "Finance"
+        return raw.strip()[:40]
+    if any(k in low for k in ("finance", "cost", "budget", "bom", "eur")):
+        return "Finance"
+    if any(k in low for k in ("power", "12v", "watt", "24w", "12w", "7.5v", "cold-crank")):
         return "Power"
     if any(k in low for k in ("mech", "enclosure", "chassis", "thermal", "fan", "heatsink", "ip67", "ip69", "450g", "300g", "weight")):
         return "Mechanical/Chassis"
@@ -511,6 +518,24 @@ def ingest_document(
     return summary
 
 
+def _unwrap_llm_text(content: Any) -> str:
+    """Extract plain text from string or list-of-blocks LLM responses."""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type") == "text":
+                txt = block.get("text", "")
+                if txt:
+                    parts.append(str(txt))
+        if parts:
+            return "\n".join(parts).strip()
+    return str(content).strip()
+
+
 def propose_conflict_fixes(
     from_id: str,
     from_statement: str,
@@ -531,7 +556,7 @@ def propose_conflict_fixes(
                 f"Conflict Reason: {reason}"
             )
             resp = llm.invoke(prompt)
-            text = str(getattr(resp, "content", resp)).strip()
+            text = _unwrap_llm_text(getattr(resp, "content", resp))
             lines = [ln.lstrip("-*• ").strip() for ln in text.splitlines() if ln.strip()]
             if lines:
                 return lines[:4]
