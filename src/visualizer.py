@@ -90,13 +90,12 @@ def build_graph_html(
             short_id = node.get("id", key)
             stmt = node.get("statement", "")
             metric = node.get("metric", "")
-            short_stmt = (stmt[:32] + "...") if len(stmt) > 32 else stmt
-            display_label = f"{short_id}\n{short_stmt}" if short_stmt else short_id
+            display_label = short_id
             title = (
                 f"<b>{short_id}</b> ({'CONFLICT' if is_conflict else 'Active'})<br>"
                 f"Metric: {metric or 'N/A'}<br>{stmt}"
             )
-            shape = "box"
+            shape = "dot"
             size = 20 if is_conflict else 16
         elif label_type == "Stakeholder":
             palette = NODE_COLORS["Stakeholder"]
