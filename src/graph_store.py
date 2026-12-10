@@ -61,7 +61,7 @@ class GraphStore:
             driver = GraphDatabase.driver(
                 self.uri,
                 auth=(self.user, self.password),
-                connection_timeout=2.0,
+                connection_timeout=15.0,
             )
             driver.verify_connectivity()
             self._driver = driver

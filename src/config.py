@@ -35,7 +35,9 @@ class AppConfig:
     """Application settings loaded from environment variables or Streamlit secrets."""
 
     neo4j_uri: str = field(default_factory=lambda: _get_setting("NEO4J_URI", "bolt://localhost:7687"))
-    neo4j_user: str = field(default_factory=lambda: _get_setting("NEO4J_USER", "neo4j"))
+    neo4j_user: str = field(
+        default_factory=lambda: _get_setting("NEO4J_USER") or _get_setting("NEO4J_USERNAME", "neo4j")
+    )
     neo4j_password: str = field(default_factory=lambda: _get_setting("NEO4J_PASSWORD", "password"))
     openai_api_key: str = field(default_factory=lambda: _get_setting("OPENAI_API_KEY", ""))
     google_api_key: str = field(
