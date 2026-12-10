@@ -173,7 +173,15 @@ def make_graph_tools(store: GraphStore, llm: Any | None = None) -> list[Any]:
             return f"Added {req_id}: '{statement}' (Subsystem: {sub}).\nConflicts detected:\n{conflict_lines}"
         return f"Added {req_id}: '{statement}' (Subsystem: {sub}). No immediate conflicts detected."
 
-    return [query_graph_state, get_conflict_chains, add_requirement_to_graph]
+    @tool
+    def remove_requirement_from_graph(req_id: str) -> str:
+        """Delete a Requirement node and all its edges from the knowledge graph by ID (e.g. REQ-02 or VII-REQ-03)."""
+        deleted = store.delete_requirement(req_id.strip())
+        if deleted:
+            return f"Removed requirement `{req_id.strip()}` and its relationships from the knowledge graph."
+        return f"Requirement `{req_id.strip()}` was not found in the knowledge graph."
+
+    return [query_graph_state, get_conflict_chains, add_requirement_to_graph, remove_requirement_from_graph]
 
 
 def _extract_message_text(content: Any) -> str:
@@ -212,7 +220,9 @@ class HardwareCheckerAgent:
                 "- In Query Mode, ALWAYS call query_graph_state or get_conflict_chains first, "
                 "give a direct YES/NO answer when asked, list impacted subsystems, and highlight conflicts with 🔴 and Markdown bold (never use raw HTML like <font>).\n"
                 "- In Add Mode (when user asks to add a requirement or change request), call add_requirement_to_graph "
-                "and report any newly detected conflicts."
+                "and report any newly detected conflicts.\n"
+                "- In Remove/Delete Mode (when user asks to remove or delete a requirement), look up its ID if needed "
+                "and call remove_requirement_from_graph."
             )
             self._graph_agent = create_react_agent(self.llm, self.tools, prompt=system_prompt)
 
@@ -260,6 +270,13 @@ class HardwareCheckerAgent:
             ).strip()
             add_tool = self.tools[2]
             return add_tool.invoke({"statement": stmt})
+
+        # Detect Remove / Delete Mode
+        if any(low.startswith(p) for p in ("remove ", "delete ")) and "req" in low:
+            m = re.search(r"([A-Za-z]{2,6}-(?:REQ-)?\d+|REQ-\d+)", user_message, flags=re.IGNORECASE)
+            if m:
+                rm_tool = self.tools[3]
+                return rm_tool.invoke({"req_id": m.group(1)})
 
         # Query Mode
         reqs = self.store.get_requirements()

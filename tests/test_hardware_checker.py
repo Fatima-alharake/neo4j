@@ -77,6 +77,11 @@ def test_agent_query_and_add_modes(tmp_path: Path) -> None:
     assert after_count == before_count + 1
     assert "Added" in add_reply
 
+    # Remove mode
+    rm_reply = agent.chat("Remove requirement REQ-02")
+    assert "Removed" in rm_reply
+    assert len(store.get_requirements()) == before_count
+
 
 def test_gamification_and_resolve_conflict(tmp_path: Path) -> None:
     generate_all(tmp_path)

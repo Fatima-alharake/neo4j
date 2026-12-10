@@ -318,6 +318,41 @@ class GraphStore:
             if ("Requirement", rid) in self._nodes and rid not in still_conflicted:
                 self._nodes[("Requirement", rid)]["status"] = "Active"
 
+    def delete_requirement(self, req_id: str) -> bool:
+        """Delete a Requirement node and its relationships, updating neighbor conflict statuses."""
+        existed = ("Requirement", req_id) in self._nodes
+        if self._driver is not None:
+            with self._driver.session() as session:
+                res = session.run(
+                    "MATCH (r:Requirement {id: $id}) "
+                    "WITH r, count(r) AS cnt "
+                    "DETACH DELETE r "
+                    "RETURN cnt",
+                    id=req_id,
+                )
+                rec = res.single()
+                if rec and rec["cnt"] > 0:
+                    existed = True
+                session.run(
+                    "MATCH (r:Requirement) "
+                    "WHERE NOT (r)-[:CONFLICTS_WITH]-() "
+                    "SET r.status = 'Active'"
+                )
+
+        r_key = f"Requirement:{req_id}"
+        self._nodes.pop(("Requirement", req_id), None)
+        self._edges = {
+            k: v
+            for k, v in self._edges.items()
+            if v["source"] != r_key and v["target"] != r_key
+        }
+        remaining = self.get_conflicts()
+        still_conflicted = {c["from_id"] for c in remaining} | {c["to_id"] for c in remaining}
+        for (lbl, nid), node in self._nodes.items():
+            if lbl == "Requirement" and nid not in still_conflicted:
+                node["status"] = "Active"
+        return existed
+
     # ------------------------------------------------------------------
     # Query & Inspection helpers
     # ------------------------------------------------------------------
