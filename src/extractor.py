@@ -449,12 +449,6 @@ def ingest_document(
     llm: Any | None = None,
 ) -> IngestionSummary:
     """Parse, extract entities (chunked if large), populate Neo4j/GraphStore, and batch-link conflicts."""
-    # Ensure canonical subsystems & constraints exist
-    for sub_name, domain in CANONICAL_SUBSYSTEMS.items():
-        store.merge_subsystem(sub_name, domain)
-    for src_sub, dst_sub, reason in SUBSYSTEM_CONSTRAINTS:
-        store.link_constrains(src_sub, dst_sub, reason)
-
     store.merge_source(doc.title, doc.doc_type, doc.date, content=doc.content)
 
     existing_reqs = store.get_requirements()

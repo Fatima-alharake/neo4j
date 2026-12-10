@@ -75,9 +75,13 @@ def build_graph_html(
             conflicting_keys.add(edge["source"])
             conflicting_keys.add(edge["target"])
 
+    visible_keys: set[str] = set()
     for node in snapshot.nodes:
         key = node["key"]
         label_type = node.get("label", "Node")
+        if label_type == "Subsystem":
+            continue
+        visible_keys.add(key)
         font_color = "#111827"
 
         if label_type == "Requirement":
@@ -86,12 +90,13 @@ def build_graph_html(
             short_id = node.get("id", key)
             stmt = node.get("statement", "")
             metric = node.get("metric", "")
-            display_label = f"{short_id}"
+            short_stmt = (stmt[:32] + "...") if len(stmt) > 32 else stmt
+            display_label = f"{short_id}\n{short_stmt}" if short_stmt else short_id
             title = (
                 f"<b>{short_id}</b> ({'CONFLICT' if is_conflict else 'Active'})<br>"
                 f"Metric: {metric or 'N/A'}<br>{stmt}"
             )
-            shape = "dot"
+            shape = "box"
             size = 20 if is_conflict else 16
         elif label_type == "Stakeholder":
             palette = NODE_COLORS["Stakeholder"]
@@ -99,25 +104,12 @@ def build_graph_html(
             title = f"<b>Stakeholder: {display_label}</b><br>{node.get('role', '')}"
             shape = "dot"
             size = 15
-        elif label_type == "Subsystem":
-            palette = NODE_COLORS["Subsystem"]
-            display_label = node.get("name", key)
-            title = f"<b>Subsystem: {display_label}</b><br>{node.get('domain', '')}"
-            shape = "dot"
-            size = 22
         else:  # Source
             palette = NODE_COLORS["Source"]
             display_label = node.get("title", key)
             title = f"<b>Source: {display_label}</b><br>{node.get('type', '')} · {node.get('date', '')}"
             shape = "dot"
             size = 14
-
-        is_dimmed = (
-            focus_subsystem
-            and focus_subsystem != "All"
-            and label_type == "Subsystem"
-            and node.get("name") != focus_subsystem
-        )
 
         net.add_node(
             key,
@@ -127,11 +119,12 @@ def build_graph_html(
             size=size,
             color=palette,
             borderWidth=3 if key in conflicting_keys else 2,
-            opacity=0.35 if is_dimmed else 1.0,
             font={"color": font_color, "size": 12, "face": "Inter, system-ui, sans-serif"},
         )
 
     for edge in snapshot.edges:
+        if edge["source"] not in visible_keys or edge["target"] not in visible_keys:
+            continue
         rtype = edge.get("type", "RELATED")
         is_conflict = rtype == "CONFLICTS_WITH"
         color = EDGE_COLORS.get(rtype, "#CBD5E1")
@@ -299,7 +292,6 @@ def build_graph_html(
     <span><b style="color:#DC2626;">●</b> Conflict</span>
     <span><b style="color:#0284C7;">●</b> Requirement</span>
     <span><b style="color:#059669;">●</b> Stakeholder</span>
-    <span><b style="color:#111827;">●</b> Subsystem</span>
     <span><b style="color:#D97706;">●</b> Source</span>
   </div>
   <div id="hc-drawer" class="hc-drawer"></div>

@@ -237,7 +237,7 @@ if whatif_clicked and query_text.strip():
 st.write("")
 
 # Compact horizontal Agents status strip
-db_label = f"Neo4j ({store.uri})" if store.mode == "neo4j" else "In-Memory Graph"
+db_label = "Neo4j" if store.mode == "neo4j" else "In-Memory Graph"
 st.markdown(
     f"""
     <div class="bf-card" style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; padding:10px 16px;">
@@ -251,34 +251,18 @@ st.markdown(
 )
 
 # ------------------------------------------------------------------
-# 2-Pane Workspace Layout (Graph + Subsystems | Right Inspector Tabs)
+# 2-Pane Workspace Layout (Graph | Right Inspector Tabs)
 # ------------------------------------------------------------------
 col_center, col_right = st.columns([1.65, 1.05], gap="large")
 
-# === LEFT/MAIN PANE: Subsystem Filter + Interactive Light-Mode Graph ===
+# === LEFT/MAIN PANE: Interactive Requirement Graph ===
 with col_center:
-    graph_subs = sorted({n.get("name", "") for n in snapshot.nodes if n.get("label") == "Subsystem" and n.get("name")})
-    sub_options = ["All"] + (graph_subs if graph_subs else list(CANONICAL_SUBSYSTEMS.keys()))
-    chosen_sub = st.radio(
-        "Subsystem Focus",
-        sub_options,
-        index=sub_options.index(st.session_state.focus_subsystem)
-        if st.session_state.focus_subsystem in sub_options
-        else 0,
-        horizontal=True,
-        label_visibility="collapsed",
-    )
-    if chosen_sub != st.session_state.focus_subsystem:
-        st.session_state.focus_subsystem = chosen_sub
-        st.rerun()
-
     if snapshot.nodes:
         html = build_graph_html(
             snapshot,
-            height="610px",
-            focus_subsystem=st.session_state.focus_subsystem,
+            height="640px",
         )
-        components.html(html, height=620, scrolling=False)
+        components.html(html, height=650, scrolling=False)
     else:
         st.markdown(
             """
