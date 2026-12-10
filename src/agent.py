@@ -27,6 +27,15 @@ from src.graph_store import GraphStore
 def build_llm(config: AppConfig) -> Any | None:
     """Instantiate a LangChain chat model if an API key is configured."""
     provider = (config.llm_provider or "auto").lower()
+    if provider in ("auto", "mistral", "mistralai") and config.mistral_api_key:
+        from langchain_mistralai import ChatMistralAI
+
+        return ChatMistralAI(
+            model=config.llm_model or "mistral-small-latest",
+            api_key=config.mistral_api_key,
+            temperature=0,
+            max_retries=1,
+        )
     if provider in ("auto", "openai") and config.openai_api_key:
         from langchain_openai import ChatOpenAI
 
@@ -34,6 +43,7 @@ def build_llm(config: AppConfig) -> Any | None:
             model=config.llm_model or "gpt-4o-mini",
             api_key=config.openai_api_key,
             temperature=0,
+            max_retries=1,
         )
     if provider in ("auto", "google", "gemini", "google-genai") and config.google_api_key:
         from langchain_google_genai import ChatGoogleGenerativeAI
@@ -42,6 +52,16 @@ def build_llm(config: AppConfig) -> Any | None:
             model=config.llm_model or "gemini-3.8-flash",
             google_api_key=config.google_api_key,
             temperature=0,
+            max_retries=1,
+        )
+    if config.mistral_api_key:
+        from langchain_mistralai import ChatMistralAI
+
+        return ChatMistralAI(
+            model=config.llm_model or "mistral-small-latest",
+            api_key=config.mistral_api_key,
+            temperature=0,
+            max_retries=1,
         )
     if config.google_api_key:
         from langchain_google_genai import ChatGoogleGenerativeAI
@@ -50,6 +70,7 @@ def build_llm(config: AppConfig) -> Any | None:
             model=config.llm_model or "gemini-3.8-flash",
             google_api_key=config.google_api_key,
             temperature=0,
+            max_retries=1,
         )
     if config.openai_api_key:
         from langchain_openai import ChatOpenAI
@@ -58,6 +79,7 @@ def build_llm(config: AppConfig) -> Any | None:
             model=config.llm_model or "gpt-4o-mini",
             api_key=config.openai_api_key,
             temperature=0,
+            max_retries=1,
         )
     return None
 

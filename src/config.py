@@ -40,12 +40,17 @@ class AppConfig:
     )
     neo4j_password: str = field(default_factory=lambda: _get_setting("NEO4J_PASSWORD", "password"))
     openai_api_key: str = field(default_factory=lambda: _get_setting("OPENAI_API_KEY", ""))
+    mistral_api_key: str = field(default_factory=lambda: _get_setting("MISTRAL_API_KEY", ""))
     google_api_key: str = field(
         default_factory=lambda: _get_setting("GOOGLE_API_KEY") or _get_setting("GEMINI_API_KEY", "")
     )
     llm_provider: str = field(default_factory=lambda: _get_setting("LLM_PROVIDER", "auto"))
     llm_model: str = field(
-        default_factory=lambda: _get_setting("LLM_MODEL") or _get_setting("GEMINI_MODEL", "")
+        default_factory=lambda: (
+            _get_setting("LLM_MODEL")
+            or _get_setting("MISTRAL_MODEL")
+            or _get_setting("GEMINI_MODEL", "")
+        )
     )
 
     @property
