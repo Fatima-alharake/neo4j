@@ -203,9 +203,12 @@ with top_whatif:
 
 with top_xp:
     llm_badge = "🤖 LLM Active" if agent.llm is not None else "⚙️ Rule Engine"
+    neo4j_badge = "🟢 Neo4j" if store.mode == "neo4j" else "🟡 In-Memory"
     st.markdown(
         f"""
         <div class="bf-status-pill">
+          <span style="font-weight:600;">{neo4j_badge}</span>
+          <span style="color:#D1D5DB;">|</span>
           <span style="font-weight:600;">{llm_badge}</span>
           <span style="color:#D1D5DB;">|</span>
           <span style="color:{'#DC2626' if conflicts else '#059669'}; font-weight:600;">{len(conflicts)} Conflicts</span>
