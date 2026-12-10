@@ -202,7 +202,7 @@ with top_whatif:
     whatif_clicked = st.button("What-If", help="Preview conflicts before committing to the graph", use_container_width=True)
 
 with top_xp:
-    llm_badge = "🤖 LLM Active" if agent.llm is not None else "⚙️ Rule Engine (Add API Key in Setup)"
+    llm_badge = "🤖 LLM Active" if agent.llm is not None else "⚙️ Rule Engine"
     st.markdown(
         f"""
         <div class="bf-status-pill">
@@ -289,14 +289,13 @@ with col_center:
             unsafe_allow_html=True,
         )
 
-# === RIGHT PANE: Answer, Documents, Resolve, Setup, Conflicts ===
+# === RIGHT PANE: Answer, Documents, Resolve, Conflicts ===
 with col_right:
-    tab_ans, tab_docs, tab_res, tab_cfg, tab_conf = st.tabs(
+    tab_ans, tab_docs, tab_res, tab_conf = st.tabs(
         [
             "Answer",
             f"Documents ({len(sources)})",
             f"Resolve ({len(conflicts)})",
-            "Setup",
             f"Conflicts ({len(conflicts)})",
         ]
     )
@@ -452,52 +451,6 @@ with col_right:
             store.clear_all()
             st.session_state.resolved_count = 0
             st.session_state.chat_queries = 0
-            st.rerun()
-
-    with tab_cfg:
-        st.caption(f"Graph Mode: **{'Neo4j' if store.mode == 'neo4j' else 'In-Memory Fallback'}**")
-        uri = st.text_input("Neo4j Bolt URI", value=store.uri)
-        user = st.text_input("Username", value=store.user)
-        password = st.text_input("Password", value=store.password, type="password")
-        if st.button("Connect Neo4j", use_container_width=True):
-            ok = store.reconnect(uri, user, password)
-            if ok:
-                st.success("Connected to Neo4j!")
-            else:
-                st.error(f"Connection failed: {store.connection_error}")
-            st.rerun()
-
-        st.divider()
-        provider = st.selectbox("LLM Provider", ["auto", "openai", "google"], index=0)
-        openai_key = st.text_input("OpenAI API Key", value=cfg.openai_api_key, type="password")
-        google_key = st.text_input("Google API Key", value=cfg.google_api_key, type="password")
-        if st.button("Apply LLM Settings", use_container_width=True):
-            cfg.llm_provider = provider
-            cfg.openai_api_key = openai_key.strip()
-            cfg.google_api_key = google_key.strip()
-            if cfg.openai_api_key:
-                os.environ["OPENAI_API_KEY"] = cfg.openai_api_key
-            if cfg.google_api_key:
-                os.environ["GOOGLE_API_KEY"] = cfg.google_api_key
-            agent.refresh_llm(cfg)
-            st.success("LLM settings updated.")
-            st.rerun()
-
-        st.divider()
-        st.caption("**Diagnostics (Secrets / Env)**")
-        try:
-            secret_keys = list(st.secrets.keys())
-        except Exception:
-            secret_keys = []
-        st.caption(f"st.secrets keys: `{secret_keys}`")
-        st.caption(
-            f"GOOGLE_API_KEY: `{'Yes (' + str(len(cfg.google_api_key)) + ' chars)' if cfg.google_api_key else 'No'}` · "
-            f"OPENAI_API_KEY: `{'Yes' if cfg.openai_api_key else 'No'}`"
-        )
-        st.caption(f"Provider: `{cfg.llm_provider}` · Model: `{cfg.llm_model or 'default'}`")
-        if st.button("Reload Secrets", use_container_width=True):
-            st.session_state.config = AppConfig()
-            st.session_state.agent.refresh_llm(st.session_state.config)
             st.rerun()
 
     with tab_conf:
