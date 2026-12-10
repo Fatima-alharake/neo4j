@@ -150,3 +150,14 @@ def test_chunking_and_batch_conflict_detection() -> None:
     assert len(batch_conflicts) == 1
     assert batch_conflicts[0][0] == "NEW-5G"
     assert batch_conflicts[0][1] == "REQ-01"
+
+
+def test_custom_subsystem_preserved() -> None:
+    store = GraphStore(force_memory=True)
+    doc = parse_bytes(
+        b"Subsystem: Optics & LiDAR\nLiDAR sensor must achieve 150m range in fog.",
+        "Optics_Spec.txt",
+    )
+    ingest_document(store, doc)
+    subs = {n.get("name") for n in store.get_snapshot().nodes if n.get("label") == "Subsystem"}
+    assert "Optics & LiDAR" in subs

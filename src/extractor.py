@@ -70,8 +70,8 @@ class IngestionSummary:
     conflicts_detected: list[tuple[str, str, str]] = field(default_factory=list)
 
 
-def _normalize_subsystem(raw: str) -> str:
-    low = raw.lower()
+def _normalize_subsystem(raw: str, allow_custom: bool = False) -> str:
+    low = raw.lower().strip()
     if any(k in low for k in ("power", "12v", "watt", "24w", "12w", "7.5v", "cold-crank", "bom", "eur")):
         return "Power"
     if any(k in low for k in ("mech", "enclosure", "chassis", "thermal", "fan", "heatsink", "ip67", "ip69", "450g", "300g", "weight")):
@@ -80,6 +80,8 @@ def _normalize_subsystem(raw: str) -> str:
         return "Security"
     if any(k in low for k in ("comm", "firmware", "v2i", "5g", "dashcam", "latency", "50ms", "85ms", "mcu", "telemetry")):
         return "Comms/Firmware"
+    if allow_custom and raw.strip():
+        return raw.strip()[:40]
     return "Comms/Firmware"
 
 
@@ -177,7 +179,10 @@ def extract_deterministic(doc: ParsedDocument, existing_reqs: list[dict[str, Any
 
     st_name, st_role = _infer_stakeholder(doc.content, doc.title)
     sub_match = re.search(r"Subsystem\s*:\s*(.+)", doc.content, flags=re.IGNORECASE)
-    sub = _normalize_subsystem(sub_match.group(1) if sub_match else statement)
+    if sub_match:
+        sub = _normalize_subsystem(sub_match.group(1), allow_custom=True)
+    else:
+        sub = _normalize_subsystem(statement)
 
     items.append(
         ExtractedRequirementItem(
@@ -455,7 +460,9 @@ def ingest_document(
             for chunk in _chunk_text(doc.content, max_chars=12000):
                 prompt = (
                     "Extract all hardware requirements, change requests, or test findings from this document excerpt. "
-                    "Use canonical subsystems from: Power, Mechanical/Chassis, Comms/Firmware, Security.\n\n"
+                    "Use subsystems from (Power, Mechanical/Chassis, Comms/Firmware, Security) when they fit, "
+                    "or assign a concise domain subsystem name (e.g. Optics, Braking, Propulsion, RF/Antenna) "
+                    "if the requirement belongs to another engineering domain.\n\n"
                     f"Document Title: {doc.title}\nContent:\n{chunk}"
                 )
                 res: ExtractionResult = structured_llm.invoke(prompt)
@@ -473,7 +480,7 @@ def ingest_document(
     new_req_dicts: list[dict[str, Any]] = []
 
     for item in extracted_items:
-        sub = _normalize_subsystem(item.subsystem)
+        sub = _normalize_subsystem(item.subsystem, allow_custom=True)
         store.merge_subsystem(sub, CANONICAL_SUBSYSTEMS.get(sub, sub))
         store.merge_stakeholder(item.stakeholder_name, item.stakeholder_role)
         store.link_belongs_to(item.stakeholder_name, sub)

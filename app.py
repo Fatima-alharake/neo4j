@@ -257,7 +257,8 @@ col_center, col_right = st.columns([1.65, 1.05], gap="large")
 
 # === LEFT/MAIN PANE: Subsystem Filter + Interactive Light-Mode Graph ===
 with col_center:
-    sub_options = ["All"] + list(CANONICAL_SUBSYSTEMS.keys())
+    graph_subs = sorted({n.get("name", "") for n in snapshot.nodes if n.get("label") == "Subsystem" and n.get("name")})
+    sub_options = ["All"] + (graph_subs if graph_subs else list(CANONICAL_SUBSYSTEMS.keys()))
     chosen_sub = st.radio(
         "Subsystem Focus",
         sub_options,
