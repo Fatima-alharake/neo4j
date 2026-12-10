@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from scripts.generate_samples import generate_all, generate_pure_xml_sample
-from src.agent import HardwareCheckerAgent
+from src.agent import HardwareCheckerAgent, _extract_message_text
 from src.exporter import generate_audit_markdown, generate_audit_pdf
 from src.extractor import (
     _chunk_text,
@@ -123,10 +123,18 @@ def test_whatif_fixes_export_and_pure_xml(tmp_path: Path) -> None:
     assert "Conflict Audit Report" in md
     assert pdf_bytes.startswith(b"%PDF")
 
-    # PURE XML ingestion
+    # PURE XML ingestion (4 separate VII-REQ-* nodes)
     pure_doc = parse_file(pure_xml)
     res = ingest_document(store, pure_doc)
-    assert len(res.requirements_added) >= 1
+    assert len(res.requirements_added) == 4
+
+
+def test_extract_message_text_blocks() -> None:
+    blocks = [
+        {"type": "text", "text": "Clean answer text.", "extras": {"signature": "abc123"}},
+    ]
+    assert _extract_message_text(blocks) == "Clean answer text."
+    assert _extract_message_text("Plain string") == "Plain string"
 
 
 def test_chunking_and_batch_conflict_detection() -> None:

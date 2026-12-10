@@ -88,6 +88,30 @@ def parse_xml_bytes(data: bytes) -> str:
         return text.strip()
 
     lines: list[str] = []
+    # Handle structured <requirement id="..."> elements cleanly
+    req_elems = [el for el in root.iter() if el.tag.split("}")[-1].lower() in ("requirement", "req")]
+    if req_elems:
+        for idx, req_el in enumerate(req_elems, start=1):
+            req_id = req_el.attrib.get("id") or f"REQ-{idx:02d}"
+            sub = ""
+            owner = ""
+            stmt = ""
+            for child in req_el:
+                ctag = child.tag.split("}")[-1].lower()
+                ctext = (child.text or "").strip()
+                if ctag == "subsystem":
+                    sub = ctext
+                elif ctag == "stakeholder":
+                    owner = ctext
+                elif ctag in ("statement", "description", "text"):
+                    stmt = ctext
+            if not stmt:
+                stmt = " ".join((t or "").strip() for t in req_el.itertext() if (t or "").strip())
+            prefix = f"{req_id} ({sub})" if sub else req_id
+            suffix = f" [Owner: {owner}]" if owner else ""
+            lines.append(f"{prefix}: {stmt}{suffix}")
+        return "\n".join(lines).strip()
+
     for elem in root.iter():
         tag = elem.tag.split("}")[-1]
         elem_text = (elem.text or "").strip()

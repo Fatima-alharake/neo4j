@@ -176,6 +176,24 @@ def make_graph_tools(store: GraphStore, llm: Any | None = None) -> list[Any]:
     return [query_graph_state, get_conflict_chains, add_requirement_to_graph]
 
 
+def _extract_message_text(content: Any) -> str:
+    """Normalize string or multimodal/thinking list-of-blocks content into clean text."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type") == "text":
+                txt = block.get("text", "")
+                if txt:
+                    parts.append(str(txt))
+        if parts:
+            return "\n".join(parts).strip()
+    return str(content)
+
+
 class HardwareCheckerAgent:
     """Orchestrates Query Mode and Add Mode using LangGraph or local graph fallback."""
 
@@ -192,7 +210,7 @@ class HardwareCheckerAgent:
                 "Nodes: Stakeholder, Subsystem, Requirement, Source.\n"
                 "Relationships: BELONGS_TO, CONSTRAINS, REQUESTED, EXTRACTED_FROM, CONFLICTS_WITH.\n"
                 "- In Query Mode, ALWAYS call query_graph_state or get_conflict_chains first, "
-                "give a direct YES/NO answer when asked, list impacted subsystems, and highlight conflicts in RED.\n"
+                "give a direct YES/NO answer when asked, list impacted subsystems, and highlight conflicts with 🔴 and Markdown bold (never use raw HTML like <font>).\n"
                 "- In Add Mode (when user asks to add a requirement or change request), call add_requirement_to_graph "
                 "and report any newly detected conflicts."
             )
@@ -213,7 +231,7 @@ class HardwareCheckerAgent:
                 result = self._graph_agent.invoke({"messages": [("user", user_message)]})
                 msgs = result.get("messages", [])
                 if msgs:
-                    return str(msgs[-1].content)
+                    return _extract_message_text(msgs[-1].content)
             except Exception as exc:
                 # Fall back gracefully if API key is invalid or quota exceeded
                 fallback = self._local_fallback(user_message)

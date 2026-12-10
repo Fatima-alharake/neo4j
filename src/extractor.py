@@ -128,8 +128,8 @@ def extract_deterministic(doc: ParsedDocument, existing_reqs: list[dict[str, Any
     lines = [ln.strip() for ln in doc.content.splitlines() if ln.strip()]
     items: list[ExtractedRequirementItem] = []
 
-    # 1) Check for explicit REQ-XX lines (e.g. Spec_v1.docx)
-    req_pattern = re.compile(r"^(REQ-\d+)\s*(?:\(([^)]+)\))?\s*:\s*(.+)$", re.IGNORECASE)
+    # 1) Check for explicit REQ-XX or VII-REQ-XX lines (e.g. Spec_v1.docx or PURE XML)
+    req_pattern = re.compile(r"^([A-Z]{2,6}-(?:REQ-)?\d+)\s*(?:\(([^)]+)\))?\s*:\s*(.+)$", re.IGNORECASE)
     for line in lines:
         m = req_pattern.match(line)
         if m:
