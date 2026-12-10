@@ -77,6 +77,10 @@ def test_agent_query_and_add_modes(tmp_path: Path) -> None:
     assert after_count == before_count + 1
     assert "Added" in add_reply
 
+    # Update mode
+    upd_reply = agent.chat("Update REQ-01 to Total unit power draw <= 30W on the 12V auxiliary bus.")
+    assert "Updated" in upd_reply
+
     # Remove mode
     rm_reply = agent.chat("Remove requirement REQ-02")
     assert "Removed" in rm_reply

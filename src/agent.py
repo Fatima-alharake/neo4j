@@ -181,7 +181,39 @@ def make_graph_tools(store: GraphStore, llm: Any | None = None) -> list[Any]:
             return f"Removed requirement `{req_id.strip()}` and its relationships from the knowledge graph."
         return f"Requirement `{req_id.strip()}` was not found in the knowledge graph."
 
-    return [query_graph_state, get_conflict_chains, add_requirement_to_graph, remove_requirement_from_graph]
+    @tool
+    def update_requirement_in_graph(req_id: str, new_statement: str) -> str:
+        """Modify an existing Requirement's statement/metric and re-evaluate its conflicts."""
+        rid = req_id.strip()
+        existing = store.get_requirements()
+        if not any(r.get("id") == rid for r in existing):
+            return f"Requirement `{rid}` was not found in the knowledge graph."
+
+        metric = _extract_metric(new_statement)
+        store.clear_conflicts_for(rid)
+        store.merge_requirement(rid, new_statement.strip(), metric=metric, status="Active")
+
+        others = [r for r in store.get_requirements() if r.get("id") != rid]
+        detected = detect_conflicts(
+            {"id": rid, "statement": new_statement.strip(), "metric": metric},
+            others,
+            llm=llm,
+        )
+        for a, b, reason in detected:
+            store.link_conflicts_with(a, b, reason)
+
+        if detected:
+            conflict_lines = "\n".join(f"  - 🔴 {a} -> {b}: {r}" for a, b, r in detected)
+            return f"Updated `{rid}`: '{new_statement.strip()}'.\nConflicts detected:\n{conflict_lines}"
+        return f"Updated `{rid}`: '{new_statement.strip()}'. No conflicts remain."
+
+    return [
+        query_graph_state,
+        get_conflict_chains,
+        add_requirement_to_graph,
+        remove_requirement_from_graph,
+        update_requirement_in_graph,
+    ]
 
 
 def _extract_message_text(content: Any) -> str:
@@ -222,7 +254,9 @@ class HardwareCheckerAgent:
                 "- In Add Mode (when user asks to add a requirement or change request), call add_requirement_to_graph "
                 "and report any newly detected conflicts.\n"
                 "- In Remove/Delete Mode (when user asks to remove or delete a requirement), look up its ID if needed "
-                "and call remove_requirement_from_graph."
+                "and call remove_requirement_from_graph.\n"
+                "- In Modify/Update Mode (when user asks to modify, change, or update an existing requirement), "
+                "call update_requirement_in_graph."
             )
             self._graph_agent = create_react_agent(self.llm, self.tools, prompt=system_prompt)
 
@@ -277,6 +311,13 @@ class HardwareCheckerAgent:
             if m:
                 rm_tool = self.tools[3]
                 return rm_tool.invoke({"req_id": m.group(1)})
+
+        # Detect Update / Modify Mode
+        if any(low.startswith(p) for p in ("update ", "modify ", "change ")):
+            m = re.search(r"([A-Za-z]{2,6}-(?:REQ-)?\d+|REQ-\d+)\s*(?:to|:)\s*(.+)", user_message, flags=re.IGNORECASE)
+            if m:
+                upd_tool = self.tools[4]
+                return upd_tool.invoke({"req_id": m.group(1), "new_statement": m.group(2).strip()})
 
         # Query Mode
         reqs = self.store.get_requirements()

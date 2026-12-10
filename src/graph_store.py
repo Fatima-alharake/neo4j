@@ -353,6 +353,32 @@ class GraphStore:
                 node["status"] = "Active"
         return existed
 
+    def clear_conflicts_for(self, req_id: str) -> None:
+        """Remove all CONFLICTS_WITH edges attached to req_id and refresh statuses."""
+        if self._driver is not None:
+            with self._driver.session() as session:
+                session.run(
+                    "MATCH (r:Requirement {id: $id})-[c:CONFLICTS_WITH]-() DELETE c",
+                    id=req_id,
+                )
+                session.run(
+                    "MATCH (r:Requirement) "
+                    "WHERE NOT (r)-[:CONFLICTS_WITH]-() "
+                    "SET r.status = 'Active'"
+                )
+
+        r_key = f"Requirement:{req_id}"
+        self._edges = {
+            k: v
+            for k, v in self._edges.items()
+            if not (v["type"] == "CONFLICTS_WITH" and (v["source"] == r_key or v["target"] == r_key))
+        }
+        remaining = self.get_conflicts()
+        still_conflicted = {c["from_id"] for c in remaining} | {c["to_id"] for c in remaining}
+        for (lbl, nid), node in self._nodes.items():
+            if lbl == "Requirement" and nid not in still_conflicted:
+                node["status"] = "Active"
+
     # ------------------------------------------------------------------
     # Query & Inspection helpers
     # ------------------------------------------------------------------
