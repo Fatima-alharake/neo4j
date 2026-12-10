@@ -35,12 +35,28 @@ def build_llm(config: AppConfig) -> Any | None:
             api_key=config.openai_api_key,
             temperature=0,
         )
-    if provider in ("auto", "google", "gemini") and config.google_api_key:
+    if provider in ("auto", "google", "gemini", "google-genai") and config.google_api_key:
         from langchain_google_genai import ChatGoogleGenerativeAI
 
         return ChatGoogleGenerativeAI(
             model=config.llm_model or "gemini-2.0-flash",
             google_api_key=config.google_api_key,
+            temperature=0,
+        )
+    if config.google_api_key:
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
+        return ChatGoogleGenerativeAI(
+            model=config.llm_model or "gemini-2.0-flash",
+            google_api_key=config.google_api_key,
+            temperature=0,
+        )
+    if config.openai_api_key:
+        from langchain_openai import ChatOpenAI
+
+        return ChatOpenAI(
+            model=config.llm_model or "gpt-4o-mini",
+            api_key=config.openai_api_key,
             temperature=0,
         )
     return None
