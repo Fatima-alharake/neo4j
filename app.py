@@ -147,8 +147,8 @@ if "whatif_preview" not in st.session_state:
 if "fix_proposals" not in st.session_state:
     st.session_state.fix_proposals = {}
 
-if "messages" not in st.session_state:
-    st.session_state.messages = [
+def _default_messages() -> list[dict[str, str]]:
+    return [
         {
             "role": "assistant",
             "content": (
@@ -157,6 +157,10 @@ if "messages" not in st.session_state:
             ),
         }
     ]
+
+
+if "messages" not in st.session_state:
+    st.session_state.messages = _default_messages()
 
 store: GraphStore = st.session_state.store
 agent: HardwareCheckerAgent = st.session_state.agent
@@ -439,6 +443,10 @@ with col_right:
             store.clear_all()
             st.session_state.resolved_count = 0
             st.session_state.chat_queries = 0
+            st.session_state.focus_subsystem = "All"
+            st.session_state.whatif_preview = None
+            st.session_state.fix_proposals = {}
+            st.session_state.messages = _default_messages()
             st.rerun()
 
     with tab_conf:
