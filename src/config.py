@@ -22,7 +22,7 @@ class AppConfig:
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
     google_api_key: str = os.getenv("GOOGLE_API_KEY", "")
     llm_provider: str = os.getenv("LLM_PROVIDER", "auto")
-    llm_model: str = os.getenv("LLM_MODEL", "")
+    llm_model: str = os.getenv("LLM_MODEL") or os.getenv("GEMINI_MODEL", "")
 
     @property
     def sample_specs_dir(self) -> Path:

@@ -5,3 +5,4 @@ __pycache__/
 .streamlit/secrets.toml
 *.log
 .pytest_cache/
+Hardware_Checker_Brief.pdf

@@ -53,6 +53,16 @@ class ConflictDetectionResult(BaseModel):
     conflicts: list[ConflictItem] = Field(default_factory=list)
 
 
+class BatchConflictItem(BaseModel):
+    new_req_id: str = Field(description="ID of the newly ingested requirement")
+    existing_req_id: str = Field(description="ID of the conflicting existing or peer requirement")
+    reason: str = Field(description="Concise engineering explanation of why they conflict")
+
+
+class BatchConflictDetectionResult(BaseModel):
+    conflicts: list[BatchConflictItem] = Field(default_factory=list)
+
+
 @dataclass
 class IngestionSummary:
     source_title: str
@@ -311,12 +321,122 @@ def detect_conflicts(
     return detect_conflicts_deterministic(new_req, existing_reqs)
 
 
+def _chunk_text(text: str, max_chars: int = 12000) -> list[str]:
+    """Split long document text along line boundaries into manageable chunks."""
+    if len(text) <= max_chars:
+        return [text]
+    chunks: list[str] = []
+    current: list[str] = []
+    current_len = 0
+    for line in text.splitlines(keepends=True):
+        if current_len + len(line) > max_chars and current:
+            chunks.append("".join(current))
+            current = []
+            current_len = 0
+        current.append(line)
+        current_len += len(line)
+    if current:
+        chunks.append("".join(current))
+    return chunks
+
+
+def _filter_candidate_requirements(
+    new_reqs: list[dict[str, Any]],
+    existing_reqs: list[dict[str, Any]],
+    max_candidates: int = 60,
+) -> list[dict[str, Any]]:
+    """Pre-filter existing requirements by subsystem/keyword relevance for large graphs."""
+    if len(existing_reqs) <= max_candidates:
+        return existing_reqs
+
+    new_subs = {_normalize_subsystem(str(r.get("statement", ""))) for r in new_reqs}
+    related_subs = set(new_subs)
+    for src, dst, _ in SUBSYSTEM_CONSTRAINTS:
+        if src in new_subs:
+            related_subs.add(dst)
+        if dst in new_subs:
+            related_subs.add(src)
+
+    prioritized: list[dict[str, Any]] = []
+    others: list[dict[str, Any]] = []
+    for ex in existing_reqs:
+        ex_sub = _normalize_subsystem(str(ex.get("statement", "")))
+        if ex_sub in related_subs:
+            prioritized.append(ex)
+        else:
+            others.append(ex)
+    return (prioritized + others)[:max_candidates]
+
+
+def detect_conflicts_batch(
+    new_reqs: list[dict[str, Any]],
+    existing_reqs: list[dict[str, Any]],
+    llm: Any | None = None,
+) -> list[tuple[str, str, str]]:
+    """Check a batch of newly ingested requirements against existing requirements in 1 LLM call."""
+    if not new_reqs:
+        return []
+
+    new_ids = {str(r.get("id", "")) for r in new_reqs if r.get("id")}
+    others = [r for r in existing_reqs if r.get("id") and str(r.get("id")) not in new_ids]
+
+    if llm is not None and (others or len(new_reqs) > 1):
+        try:
+            candidates = _filter_candidate_requirements(new_reqs, others)
+            structured_llm = llm.with_structured_output(BatchConflictDetectionResult)
+            new_text = "\n".join(
+                f"- {r.get('id')}: {r.get('statement')} (Metric: {r.get('metric') or 'N/A'})"
+                for r in new_reqs
+            )
+            existing_text = "\n".join(
+                f"- {r.get('id')}: {r.get('statement')} (Metric: {r.get('metric') or 'N/A'})"
+                for r in candidates
+            ) or "(None)"
+            prompt = (
+                "You are a senior hardware systems engineer checking for requirements conflicts.\n"
+                "Compare ALL NEW requirements below against the EXISTING requirements (and each other).\n"
+                "Identify any physical, electrical, power, thermal, mechanical/weight, latency, "
+                "security/compliance, or BOM cost/schedule conflicts. Only report genuine conflicts.\n\n"
+                f"NEW REQUIREMENTS:\n{new_text}\n\n"
+                f"EXISTING REQUIREMENTS:\n{existing_text}"
+            )
+            result: BatchConflictDetectionResult = structured_llm.invoke(prompt)
+            valid_targets = new_ids | {str(r.get("id")) for r in candidates}
+            out: list[tuple[str, str, str]] = []
+            seen: set[tuple[str, str]] = set()
+            for c in result.conflicts:
+                if (
+                    c.new_req_id in new_ids
+                    and c.existing_req_id in valid_targets
+                    and c.new_req_id != c.existing_req_id
+                ):
+                    pair = tuple(sorted((c.new_req_id, c.existing_req_id)))
+                    if pair not in seen:
+                        seen.add(pair)
+                        out.append((c.new_req_id, c.existing_req_id, c.reason))
+            return out
+        except Exception:
+            pass
+
+    # Deterministic fallback across all new requirements
+    all_pool = existing_reqs + new_reqs
+    out_det: list[tuple[str, str, str]] = []
+    seen_det: set[tuple[str, str]] = set()
+    for nr in new_reqs:
+        for a, b, reason in detect_conflicts_deterministic(nr, all_pool):
+            pair = tuple(sorted((a, b)))
+            if pair not in seen_det:
+                seen_det.add(pair)
+                out_det.append((a, b, reason))
+    return out_det
+
+
 def ingest_document(
     store: GraphStore,
     doc: ParsedDocument,
     llm: Any | None = None,
 ) -> IngestionSummary:
-    """Parse, extract entities, populate Neo4j/GraphStore, and link conflicts."""
+    """Parse, extract entities (chunked if large), populate Neo4j/GraphStore, and batch-link conflicts."""
     # Ensure canonical subsystems & constraints exist
     for sub_name, domain in CANONICAL_SUBSYSTEMS.items():
         store.merge_subsystem(sub_name, domain)
@@ -327,25 +447,32 @@ def ingest_document(
 
     existing_reqs = store.get_requirements()
 
-    extracted: ExtractionResult | None = None
+    extracted_items: list[ExtractedRequirementItem] = []
+    seen_ids: set[str] = set()
     if llm is not None:
         try:
             structured_llm = llm.with_structured_output(ExtractionResult)
-            prompt = (
-                "Extract all hardware requirements, change requests, or test findings from this document. "
-                "Use canonical subsystems from: Power, Mechanical/Chassis, Comms/Firmware, Security.\n\n"
-                f"Document Title: {doc.title}\nContent:\n{doc.content}"
-            )
-            extracted = structured_llm.invoke(prompt)
+            for chunk in _chunk_text(doc.content, max_chars=12000):
+                prompt = (
+                    "Extract all hardware requirements, change requests, or test findings from this document excerpt. "
+                    "Use canonical subsystems from: Power, Mechanical/Chassis, Comms/Firmware, Security.\n\n"
+                    f"Document Title: {doc.title}\nContent:\n{chunk}"
+                )
+                res: ExtractionResult = structured_llm.invoke(prompt)
+                for item in res.requirements:
+                    if item.id not in seen_ids:
+                        seen_ids.add(item.id)
+                        extracted_items.append(item)
         except Exception:
-            extracted = None
+            extracted_items = []
 
-    if extracted is None or not extracted.requirements:
-        extracted = extract_deterministic(doc, existing_reqs)
+    if not extracted_items:
+        extracted_items = extract_deterministic(doc, existing_reqs).requirements
 
     summary = IngestionSummary(source_title=doc.title)
+    new_req_dicts: list[dict[str, Any]] = []
 
-    for item in extracted.requirements:
+    for item in extracted_items:
         sub = _normalize_subsystem(item.subsystem)
         store.merge_subsystem(sub, CANONICAL_SUBSYSTEMS.get(sub, sub))
         store.merge_stakeholder(item.stakeholder_name, item.stakeholder_role)
@@ -360,18 +487,19 @@ def ingest_document(
         store.link_requested(item.stakeholder_name, item.id)
         store.link_extracted_from(item.id, doc.title)
         summary.requirements_added.append(item.id)
+        new_req_dicts.append(
+            {
+                "id": item.id,
+                "statement": item.statement,
+                "metric": item.metric,
+            }
+        )
 
-        # Check conflicts against all existing requirements in graph
-        current_reqs = store.get_requirements()
-        new_req_dict = {
-            "id": item.id,
-            "statement": item.statement,
-            "metric": item.metric,
-        }
-        detected = detect_conflicts(new_req_dict, current_reqs, llm=llm)
-        for a, b, reason in detected:
-            store.link_conflicts_with(a, b, reason)
-            summary.conflicts_detected.append((a, b, reason))
+    # Batch conflict detection: 1 LLM call per document instead of 1 per requirement
+    detected = detect_conflicts_batch(new_req_dicts, existing_reqs, llm=llm)
+    for a, b, reason in detected:
+        store.link_conflicts_with(a, b, reason)
+        summary.conflicts_detected.append((a, b, reason))
 
     return summary
 
