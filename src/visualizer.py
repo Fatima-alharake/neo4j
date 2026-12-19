@@ -79,7 +79,7 @@ def build_graph_html(
     for node in snapshot.nodes:
         key = node["key"]
         label_type = node.get("label", "Node")
-        if label_type == "Subsystem":
+        if label_type in ("Subsystem", "Chunk"):
             continue
         visible_keys.add(key)
         font_color = "#111827"

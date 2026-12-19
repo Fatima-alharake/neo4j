@@ -98,6 +98,7 @@ class GraphStore:
             "CREATE CONSTRAINT IF NOT EXISTS FOR (sub:Subsystem) REQUIRE sub.name IS UNIQUE",
             "CREATE CONSTRAINT IF NOT EXISTS FOR (r:Requirement) REQUIRE r.id IS UNIQUE",
             "CREATE CONSTRAINT IF NOT EXISTS FOR (src:Source) REQUIRE src.title IS UNIQUE",
+            "CREATE CONSTRAINT IF NOT EXISTS FOR (c:Chunk) REQUIRE c.id IS UNIQUE",
         ]
         with self._driver.session() as session:
             for q in queries:
@@ -194,6 +195,63 @@ class GraphStore:
             "type": source_type,
             "date": date,
             "content": content or existing_content,
+        }
+
+    def merge_chunk(
+        self,
+        chunk_id: str,
+        source_title: str,
+        index: int,
+        text: str,
+        embedding: list[float] | None = None,
+    ) -> None:
+        """Create/update a (:Chunk) node and link (:Chunk)-[:PART_OF]->(:Source)."""
+        if self._driver is not None:
+            with self._driver.session() as session:
+                session.run(
+                    "MERGE (c:Chunk {id: $id}) "
+                    "SET c.source_title = $source_title, c.index = $index, c.text = $text, "
+                    "c.embedding = CASE WHEN $embedding IS NOT NULL THEN $embedding ELSE c.embedding END "
+                    "WITH c "
+                    "MATCH (src:Source {title: $source_title}) "
+                    "MERGE (c)-[:PART_OF]->(src)",
+                    id=chunk_id,
+                    source_title=source_title,
+                    index=index,
+                    text=text,
+                    embedding=embedding,
+                )
+        self._nodes[("Chunk", chunk_id)] = {
+            "key": f"Chunk:{chunk_id}",
+            "label": "Chunk",
+            "id": chunk_id,
+            "source_title": source_title,
+            "index": index,
+            "text": text,
+            "embedding": embedding,
+        }
+        self._edges[("Chunk", chunk_id, "PART_OF", "Source", source_title)] = {
+            "source": f"Chunk:{chunk_id}",
+            "target": f"Source:{source_title}",
+            "type": "PART_OF",
+            "props": {},
+        }
+
+    def link_supported_by(self, req_id: str, chunk_id: str) -> None:
+        """Link (:Requirement)-[:SUPPORTED_BY]->(:Chunk) for source-level citations."""
+        if self._driver is not None:
+            with self._driver.session() as session:
+                session.run(
+                    "MATCH (r:Requirement {id: $req_id}), (c:Chunk {id: $chunk_id}) "
+                    "MERGE (r)-[:SUPPORTED_BY]->(c)",
+                    req_id=req_id,
+                    chunk_id=chunk_id,
+                )
+        self._edges[("Requirement", req_id, "SUPPORTED_BY", "Chunk", chunk_id)] = {
+            "source": f"Requirement:{req_id}",
+            "target": f"Chunk:{chunk_id}",
+            "type": "SUPPORTED_BY",
+            "props": {},
         }
 
     # ------------------------------------------------------------------
@@ -385,7 +443,7 @@ class GraphStore:
     @staticmethod
     def _node_key(labels: list[str], props: dict[str, Any]) -> tuple[str, str]:
         label = labels[0] if labels else "Node"
-        if label == "Requirement":
+        if label in ("Requirement", "Chunk"):
             return label, str(props.get("id", ""))
         if label == "Source":
             return label, str(props.get("title", ""))
@@ -431,6 +489,14 @@ class GraphStore:
     def get_requirements(self) -> list[dict[str, Any]]:
         snap = self.get_snapshot()
         return [n for n in snap.nodes if n.get("label") == "Requirement"]
+
+    def get_chunks(self, source_title: str | None = None) -> list[dict[str, Any]]:
+        """Return Chunk nodes, optionally filtered by source document title."""
+        snap = self.get_snapshot()
+        chunks = [n for n in snap.nodes if n.get("label") == "Chunk"]
+        if source_title is not None:
+            chunks = [c for c in chunks if c.get("source_title") == source_title]
+        return sorted(chunks, key=lambda c: (str(c.get("source_title", "")), int(c.get("index", 0))))
 
     def get_conflicts(self) -> list[dict[str, Any]]:
         snap = self.get_snapshot()

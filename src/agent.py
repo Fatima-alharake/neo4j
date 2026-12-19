@@ -81,9 +81,19 @@ def build_llm(config: AppConfig) -> Any | None:
     return None
 
 
-def make_graph_tools(store: GraphStore, llm: Any | None = None) -> list[Any]:
+def make_graph_tools(
+    store: GraphStore,
+    llm: Any | None = None,
+    config: AppConfig | None = None,
+) -> list[Any]:
     """Create LangChain read + write tools bound to the active GraphStore."""
     from langchain_core.tools import tool
+    from src.retriever import format_evidence, hybrid_retrieve
+
+    @tool
+    def retrieve_evidence(query: str) -> str:
+        """Hybrid GraphRAG search: retrieve top source passages (vector + BM25) and expand 1-2 hops across requirements and conflicts."""
+        return format_evidence(hybrid_retrieve(store, query, config=config))
 
     @tool
     def query_graph_state() -> str:
@@ -251,6 +261,7 @@ def make_graph_tools(store: GraphStore, llm: Any | None = None) -> list[Any]:
         add_requirement_to_graph,
         remove_requirement_from_graph,
         update_requirement_in_graph,
+        retrieve_evidence,
     ]
 
 
@@ -294,8 +305,9 @@ class HardwareCheckerAgent:
                 "You have read and write tools for a Neo4j knowledge graph with schema:\n"
                 "Nodes: Stakeholder, Subsystem, Requirement, Source.\n"
                 "Relationships: BELONGS_TO, CONSTRAINS, REQUESTED, EXTRACTED_FROM, CONFLICTS_WITH.\n"
-                "- In Query Mode, ALWAYS call query_graph_state or get_conflict_chains first, "
-                "give a direct YES/NO answer when asked, list impacted subsystems, and highlight conflicts with 🔴 and Markdown bold (never use raw HTML like <font>). "
+                "- In Query Mode, ALWAYS call retrieve_evidence (and query_graph_state or get_conflict_chains if needed) first, "
+                "give a direct YES/NO answer when asked, cite relevant source chunks like [Source · chunk N], "
+                "list impacted subsystems, and highlight conflicts with 🔴 and Markdown bold (never use raw HTML like <font>). "
                 "NEVER call add_requirement_to_graph when the user is only asking a question about a requirement or limit.\n"
                 "- In Add Mode (ONLY when user explicitly asks to add a new requirement or change request), call add_requirement_to_graph. "
                 "Assign a concise subsystem name (reuse 'Power', 'Mechanical/Chassis', 'Comms/Firmware', 'Security', 'Finance' if it fits, "
@@ -311,7 +323,7 @@ class HardwareCheckerAgent:
     @property
     def tools(self) -> list[Any]:
         if self._tools is None:
-            self._tools = make_graph_tools(self.store, llm=self.llm)
+            self._tools = make_graph_tools(self.store, llm=self.llm, config=self.config)
         return self._tools
 
     def refresh_llm(self, config: AppConfig) -> None:
@@ -408,8 +420,20 @@ class HardwareCheckerAgent:
             else:
                 lines.append("No conflicts currently detected in the graph.")
 
+            from src.retriever import hybrid_retrieve
+
+            ev = hybrid_retrieve(self.store, user_message, config=self.config, top_k=3)
+            if ev.get("chunks"):
+                lines.append("\n**Cited Evidence:**")
+                for ch in ev["chunks"]:
+                    excerpt = str(ch.get("text", "")).replace("\n", " ").strip()
+                    if len(excerpt) > 180:
+                        excerpt = excerpt[:177] + "..."
+                    lines.append(f"- `[{ch.get('source_title')} · chunk {ch.get('index', 0)}]` {excerpt}")
+
             return "\n".join(lines)
 
-        # Generic keyword search over requirements & conflicts
-        chain_tool = self.tools[1]
-        return chain_tool.invoke({"topic": user_message})
+        # Hybrid GraphRAG search over source chunks, requirements & conflicts
+        from src.retriever import format_evidence, hybrid_retrieve
+
+        return format_evidence(hybrid_retrieve(self.store, user_message, config=self.config))

@@ -191,3 +191,55 @@ def test_custom_subsystem_preserved() -> None:
 
     # Unwrap list-of-blocks response in extractor
     assert _unwrap_llm_text([{"type": "text", "text": "Option 1", "extras": {"signature": "x"}}]) == "Option 1"
+
+
+def test_hybrid_graphrag_chunking_and_retrieval() -> None:
+    from src.retriever import chunk_document, format_evidence, hybrid_retrieve
+
+    long_text = "\n".join(
+        [
+            "Thermal Lab Report: Passive cooling chassis reached 92C during 5G modem stress test.",
+            "Power budget note: Total unit power draw <= 12W on the 12V auxiliary bus.",
+        ]
+        + [f"Filler calibration line {i} for thermal chamber verification." for i in range(20)]
+    )
+    chunks = chunk_document(long_text, "Lab_Thermal.txt", chunk_size=220, overlap=40)
+    assert len(chunks) >= 2
+    assert chunks[0]["id"] == "Lab_Thermal.txt::chunk-0"
+
+    store = GraphStore(force_memory=True)
+    doc1 = parse_bytes(
+        b"Total unit power draw <= 12W on the 12V auxiliary bus.",
+        "Spec_v1.txt",
+    )
+    doc2 = parse_bytes(
+        b"Client wants live 4K dashcam streaming over 5G (~15W modem draw).",
+        "Email_01_Client_PM.txt",
+    )
+    ingest_document(store, doc1)
+    ingest_document(store, doc2)
+
+    snap = store.get_snapshot()
+    chunk_nodes = [n for n in snap.nodes if n.get("label") == "Chunk"]
+    assert len(chunk_nodes) >= 2
+    supported_edges = [e for e in snap.edges if e.get("type") == "SUPPORTED_BY"]
+    assert len(supported_edges) >= 2
+
+    # Ensure visualizer skips Chunk nodes
+    html = build_graph_html(snap)
+    assert "::chunk-0" not in html
+
+    # Hybrid retrieval returns cited chunks + linked requirements + conflicts
+    result = hybrid_retrieve(store, "5G streaming power draw")
+    assert result["chunks"]
+    assert result["requirements"]
+    assert result["conflicts"]
+    evidence_text = format_evidence(result)
+    assert "chunk 0" in evidence_text
+    assert "CONFLICTS_WITH" in evidence_text
+
+    # Agent fallback includes cited source passages
+    agent = HardwareCheckerAgent(store)
+    reply = agent.chat("What is the current state and can we ship 5G streaming?")
+    assert "Cited Evidence" in reply
+    assert "chunk 0" in reply

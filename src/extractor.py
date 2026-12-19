@@ -447,9 +447,24 @@ def ingest_document(
     store: GraphStore,
     doc: ParsedDocument,
     llm: Any | None = None,
+    config: Any | None = None,
 ) -> IngestionSummary:
-    """Parse, extract entities (chunked if large), populate Neo4j/GraphStore, and batch-link conflicts."""
+    """Parse, chunk & index, extract entities, populate Neo4j/GraphStore, and batch-link conflicts."""
+    from src.retriever import chunk_document, embed_texts, find_best_chunk_id
+
     store.merge_source(doc.title, doc.doc_type, doc.date, content=doc.content)
+
+    rag_chunks = chunk_document(doc.content, doc.title)
+    embeddings = embed_texts([c["text"] for c in rag_chunks], config=config) if rag_chunks else None
+    for idx, c in enumerate(rag_chunks):
+        emb = embeddings[idx] if embeddings and idx < len(embeddings) else None
+        store.merge_chunk(
+            chunk_id=c["id"],
+            source_title=doc.title,
+            index=c["index"],
+            text=c["text"],
+            embedding=emb,
+        )
 
     existing_reqs = store.get_requirements()
 
@@ -494,6 +509,9 @@ def ingest_document(
         )
         store.link_requested(item.stakeholder_name, item.id)
         store.link_extracted_from(item.id, doc.title)
+        best_chunk_id = find_best_chunk_id(item.statement, rag_chunks)
+        if best_chunk_id:
+            store.link_supported_by(item.id, best_chunk_id)
         summary.requirements_added.append(item.id)
         new_req_dicts.append(
             {

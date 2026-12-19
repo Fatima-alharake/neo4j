@@ -441,7 +441,7 @@ with col_right:
                 fpath = sample_dir / name
                 if fpath.exists():
                     doc = parse_file(fpath)
-                    ingest_document(store, doc, llm=agent.llm)
+                    ingest_document(store, doc, llm=agent.llm, config=cfg)
             st.rerun()
 
         if st.button("Load PURE VII DUAP (.xml) Sample", use_container_width=True):
@@ -449,7 +449,7 @@ with col_right:
 
             pure_path = generate_pure_xml_sample(cfg.sample_specs_dir.parent / "pure_samples")
             doc = parse_file(pure_path)
-            ingest_document(store, doc, llm=agent.llm)
+            ingest_document(store, doc, llm=agent.llm, config=cfg)
             st.rerun()
 
         uploaded = st.file_uploader(
@@ -460,7 +460,7 @@ with col_right:
         if uploaded and st.button("Ingest Uploaded Files", use_container_width=True):
             for uf in uploaded:
                 doc = parse_uploaded_file(uf, uf.name)
-                ingest_document(store, doc, llm=agent.llm)
+                ingest_document(store, doc, llm=agent.llm, config=cfg)
             st.rerun()
 
         st.divider()
