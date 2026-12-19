@@ -202,10 +202,13 @@ with top_whatif:
     whatif_clicked = st.button("What-If", help="Preview conflicts before committing to the graph", use_container_width=True)
 
 with top_xp:
-    llm_badge = "🤖 LLM Active" if agent.llm is not None else "⚙️ Rule Engine (Add API Key in Setup)"
+    llm_badge = "🤖 LLM Active" if agent.llm is not None else "⚙️ Rule Engine"
+    neo4j_badge = "🟢 Neo4j" if store.mode == "neo4j" else "🟡 In-Memory"
     st.markdown(
         f"""
         <div class="bf-status-pill">
+          <span style="font-weight:600;">{neo4j_badge}</span>
+          <span style="color:#D1D5DB;">|</span>
           <span style="font-weight:600;">{llm_badge}</span>
           <span style="color:#D1D5DB;">|</span>
           <span style="color:{'#DC2626' if conflicts else '#059669'}; font-weight:600;">{len(conflicts)} Conflicts</span>
@@ -254,7 +257,8 @@ col_center, col_right = st.columns([1.65, 1.05], gap="large")
 
 # === LEFT/MAIN PANE: Subsystem Filter + Interactive Light-Mode Graph ===
 with col_center:
-    sub_options = ["All"] + list(CANONICAL_SUBSYSTEMS.keys())
+    graph_subs = sorted({n.get("name", "") for n in snapshot.nodes if n.get("label") == "Subsystem" and n.get("name")})
+    sub_options = ["All"] + (graph_subs if graph_subs else list(CANONICAL_SUBSYSTEMS.keys()))
     chosen_sub = st.radio(
         "Subsystem Focus",
         sub_options,
@@ -289,14 +293,13 @@ with col_center:
             unsafe_allow_html=True,
         )
 
-# === RIGHT PANE: Answer, Documents, Resolve, Setup, Conflicts ===
+# === RIGHT PANE: Answer, Documents, Resolve, Conflicts ===
 with col_right:
-    tab_ans, tab_docs, tab_res, tab_cfg, tab_conf = st.tabs(
+    tab_ans, tab_docs, tab_res, tab_conf = st.tabs(
         [
             "Answer",
             f"Documents ({len(sources)})",
             f"Resolve ({len(conflicts)})",
-            "Setup",
             f"Conflicts ({len(conflicts)})",
         ]
     )
@@ -453,34 +456,6 @@ with col_right:
             st.session_state.resolved_count = 0
             st.session_state.chat_queries = 0
             st.rerun()
-
-    with tab_cfg:
-        st.caption(f"Graph Mode: **{'Neo4j' if store.mode == 'neo4j' else 'In-Memory Fallback'}**")
-        uri = st.text_input("Neo4j Bolt URI", value=store.uri)
-        user = st.text_input("Username", value=store.user)
-        password = st.text_input("Password", value=store.password, type="password")
-        if st.button("Connect Neo4j", use_container_width=True):
-            ok = store.reconnect(uri, user, password)
-            if ok:
-                st.success("Connected to Neo4j!")
-            else:
-                st.error(f"Connection failed: {store.connection_error}")
-            st.rerun()
-
-        st.divider()
-        provider = st.selectbox("LLM Provider", ["auto", "openai", "google"], index=0)
-        openai_key = st.text_input("OpenAI API Key", value=cfg.openai_api_key, type="password")
-        google_key = st.text_input("Google API Key", value=cfg.google_api_key, type="password")
-        if st.button("Apply LLM Settings", use_container_width=True):
-            cfg.llm_provider = provider
-            cfg.openai_api_key = openai_key
-            cfg.google_api_key = google_key
-            if openai_key:
-                os.environ["OPENAI_API_KEY"] = openai_key
-            if google_key:
-                os.environ["GOOGLE_API_KEY"] = google_key
-            agent.refresh_llm(cfg)
-            st.success("LLM settings updated.")
 
     with tab_conf:
         st.markdown(
