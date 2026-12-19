@@ -5,8 +5,6 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
-from fpdf import FPDF, XPos, YPos
-
 from src.graph_store import GraphSnapshot
 
 
@@ -82,6 +80,8 @@ def generate_audit_pdf(
     conflicts: list[dict[str, Any]],
 ) -> bytes:
     """Generate a formatted PDF Conflict Audit Report."""
+    from fpdf import FPDF, XPos, YPos
+
     reqs = [n for n in snapshot.nodes if n.get("label") == "Requirement"]
     sources = [n for n in snapshot.nodes if n.get("label") == "Source"]
 

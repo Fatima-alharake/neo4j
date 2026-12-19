@@ -8,10 +8,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
-import pdfplumber
-from docx import Document
-from pypdf import PdfReader
-
 
 @dataclass
 class ParsedDocument:
@@ -42,6 +38,8 @@ def parse_pdf_bytes(data: bytes, filename: str) -> str:
     """Extract text from PDF bytes using pdfplumber, falling back to pypdf."""
     import io
 
+    import pdfplumber
+
     text_parts: list[str] = []
     try:
         with pdfplumber.open(io.BytesIO(data)) as pdf:
@@ -53,6 +51,8 @@ def parse_pdf_bytes(data: bytes, filename: str) -> str:
         text_parts = []
 
     if not text_parts:
+        from pypdf import PdfReader
+
         reader = PdfReader(io.BytesIO(data))
         for page in reader.pages:
             extracted = page.extract_text()
@@ -65,6 +65,8 @@ def parse_pdf_bytes(data: bytes, filename: str) -> str:
 def parse_docx_bytes(data: bytes) -> str:
     """Extract paragraphs and table rows from DOCX bytes."""
     import io
+
+    from docx import Document
 
     doc = Document(io.BytesIO(data))
     parts: list[str] = []

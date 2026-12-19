@@ -11,9 +11,6 @@ import datetime as dt
 import re
 from typing import Any
 
-from langchain_core.tools import tool
-from langgraph.prebuilt import create_react_agent
-
 from src.config import AppConfig
 from src.extractor import (
     CANONICAL_SUBSYSTEMS,
@@ -86,6 +83,7 @@ def build_llm(config: AppConfig) -> Any | None:
 
 def make_graph_tools(store: GraphStore, llm: Any | None = None) -> list[Any]:
     """Create LangChain read + write tools bound to the active GraphStore."""
+    from langchain_core.tools import tool
 
     @tool
     def query_graph_state() -> str:
@@ -277,13 +275,20 @@ def _extract_message_text(content: Any) -> str:
 class HardwareCheckerAgent:
     """Orchestrates Query Mode and Add Mode using LangGraph or local graph fallback."""
 
-    def __init__(self, store: GraphStore, config: AppConfig | None = None) -> None:
+    def __init__(
+        self,
+        store: GraphStore,
+        config: AppConfig | None = None,
+        lazy_llm: bool = False,
+    ) -> None:
         self.store = store
         self.config = config or AppConfig()
-        self.llm = build_llm(self.config)
-        self.tools = make_graph_tools(store, llm=self.llm)
+        self.llm = None if lazy_llm else build_llm(self.config)
+        self._tools: list[Any] | None = None
         self._graph_agent = None
         if self.llm is not None:
+            from langgraph.prebuilt import create_react_agent
+
             system_prompt = (
                 "You are Hardware_Checker, a multi-agent hardware requirements engineer.\n"
                 "You have read and write tools for a Neo4j knowledge graph with schema:\n"
@@ -302,6 +307,12 @@ class HardwareCheckerAgent:
                 "call update_requirement_in_graph (pass subsystem='Finance' etc. if moving subsystems)."
             )
             self._graph_agent = create_react_agent(self.llm, self.tools, prompt=system_prompt)
+
+    @property
+    def tools(self) -> list[Any]:
+        if self._tools is None:
+            self._tools = make_graph_tools(self.store, llm=self.llm)
+        return self._tools
 
     def refresh_llm(self, config: AppConfig) -> None:
         self.config = config

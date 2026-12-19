@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -107,6 +108,20 @@ st.markdown(
       div.stButton > button {
         border-radius: 999px;
       }
+      @keyframes bf-spin {
+        to { transform: rotate(360deg); }
+      }
+      .bf-spinner {
+        display: inline-block;
+        width: 11px;
+        height: 11px;
+        border: 2px solid #D1D5DB;
+        border-top-color: #111827;
+        border-radius: 50%;
+        animation: bf-spin 0.7s linear infinite;
+        vertical-align: middle;
+        margin-right: 4px;
+      }
     </style>
     """,
     unsafe_allow_html=True,
@@ -124,13 +139,48 @@ if "store" not in st.session_state:
         uri=cfg.neo4j_uri,
         user=cfg.neo4j_user,
         password=cfg.neo4j_password,
+        force_memory=True,
     )
 
 if "agent" not in st.session_state:
     st.session_state.agent = HardwareCheckerAgent(
         st.session_state.store,
         st.session_state.config,
+        lazy_llm=True,
     )
+
+if "bg_status" not in st.session_state:
+    st.session_state.bg_status = {"neo4j": "connecting", "llm": "connecting", "done": False}
+    st.session_state.bg_synced = False
+
+    def _connect_backends(
+        bg_store: GraphStore,
+        bg_agent: HardwareCheckerAgent,
+        bg_cfg: AppConfig,
+        status: dict[str, object],
+    ) -> None:
+        try:
+            ok = bg_store.reconnect(bg_cfg.neo4j_uri, bg_cfg.neo4j_user, bg_cfg.neo4j_password)
+            status["neo4j"] = "neo4j" if ok else "memory"
+        except Exception:
+            status["neo4j"] = "memory"
+        try:
+            bg_agent.refresh_llm(bg_cfg)
+            status["llm"] = "active" if bg_agent.llm is not None else "fallback"
+        except Exception:
+            status["llm"] = "fallback"
+        status["done"] = True
+
+    threading.Thread(
+        target=_connect_backends,
+        args=(
+            st.session_state.store,
+            st.session_state.agent,
+            st.session_state.config,
+            st.session_state.bg_status,
+        ),
+        daemon=True,
+    ).start()
 
 if "resolved_count" not in st.session_state:
     st.session_state.resolved_count = 0
@@ -206,20 +256,48 @@ with top_whatif:
     whatif_clicked = st.button("What-If", help="Preview conflicts before committing to the graph", use_container_width=True)
 
 with top_xp:
-    llm_badge = "🤖 LLM Active" if agent.llm is not None else "⚙️ Rule Engine"
-    neo4j_badge = "🟢 Neo4j" if store.mode == "neo4j" else "🟡 In-Memory"
-    st.markdown(
-        f"""
-        <div class="bf-status-pill">
-          <span style="font-weight:600;">{neo4j_badge}</span>
-          <span style="color:#D1D5DB;">|</span>
-          <span style="font-weight:600;">{llm_badge}</span>
-          <span style="color:#D1D5DB;">|</span>
-          <span style="color:{'#DC2626' if conflicts else '#059669'}; font-weight:600;">{len(conflicts)} Conflicts</span>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    bg_status = st.session_state.bg_status
+
+    def _render_status_pill() -> None:
+        if not bg_status["done"]:
+            neo_txt = (
+                "<span class='bf-spinner'></span>Neo4j"
+                if bg_status["neo4j"] == "connecting"
+                else ("🟢 Neo4j" if bg_status["neo4j"] == "neo4j" else "🟡 In-Memory")
+            )
+            llm_txt = (
+                "<span class='bf-spinner'></span>LLM"
+                if bg_status["llm"] == "connecting"
+                else ("🤖 LLM Active" if bg_status["llm"] == "active" else "⚙️ Rule Engine")
+            )
+        else:
+            neo_txt = "🟢 Neo4j" if store.mode == "neo4j" else "🟡 In-Memory"
+            llm_txt = "🤖 LLM Active" if agent.llm is not None else "⚙️ Rule Engine"
+
+        st.markdown(
+            f"""
+            <div class="bf-status-pill">
+              <span style="font-weight:600;">{neo_txt}</span>
+              <span style="color:#D1D5DB;">|</span>
+              <span style="font-weight:600;">{llm_txt}</span>
+              <span style="color:#D1D5DB;">|</span>
+              <span style="color:{'#DC2626' if conflicts else '#059669'}; font-weight:600;">{len(conflicts)} Conflicts</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    if not bg_status["done"]:
+        @st.fragment(run_every=1)
+        def _poll_connection_status() -> None:
+            _render_status_pill()
+            if bg_status["done"] and not st.session_state.get("bg_synced"):
+                st.session_state.bg_synced = True
+                st.rerun()
+
+        _poll_connection_status()
+    else:
+        _render_status_pill()
 
 if analyze_clicked and query_text.strip():
     st.session_state.whatif_preview = None

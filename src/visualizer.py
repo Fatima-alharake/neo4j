@@ -5,8 +5,6 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from pyvis.network import Network
-
 from src.graph_store import GraphSnapshot
 
 NODE_COLORS = {
@@ -32,6 +30,8 @@ def build_graph_html(
     focus_subsystem: str | None = None,
 ) -> str:
     """Render GraphSnapshot into a clean light-mode interactive graph with click-to-inspect."""
+    from pyvis.network import Network
+
     net = Network(
         height=height,
         width="100%",
